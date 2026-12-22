@@ -40,8 +40,9 @@ class Settings(BaseSettings):
     who_icd11_timeout_seconds: float = 10.0
     who_icd11_cache_ttl_hours: int = 168
 
-    # Seguridad MCP (anti DNS rebinding)
+    # Seguridad MCP (anti DNS rebinding) y prueba de dominio Official MCP Registry
     mcp_allowed_hosts: str = "salud.komodohosting.cloud,127.0.0.1:*,localhost:*"
+    mcp_registry_auth_proof: str = ""
 
     # Active Defense Komodo
     rate_limit_per_min: int = 60

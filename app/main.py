@@ -427,6 +427,22 @@ def create_app(
             notice=cfg.notice,
         )
 
+    @app.get("/.well-known/mcp-registry-auth", include_in_schema=False)
+    async def mcp_registry_auth() -> Response:
+        proof = cfg.mcp_registry_auth_proof.strip()
+        if not proof:
+            return _error_response(
+                status_code=404,
+                code="NOT_FOUND",
+                message="Recurso no encontrado.",
+                notice=cfg.notice,
+            )
+        return Response(
+            content=f"{proof}\n",
+            media_type="text/plain; charset=utf-8",
+            status_code=200,
+        )
+
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon() -> Response:
         svg = (

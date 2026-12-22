@@ -37,6 +37,26 @@ def test_root_and_health(client: TestClient) -> None:
     assert fav.status_code == 200
     assert "image/svg+xml" in fav.headers["content-type"]
 
+    missing_proof = client.get("/.well-known/mcp-registry-auth")
+    assert missing_proof.status_code == 404
+
+
+def test_mcp_registry_auth_endpoint_when_configured() -> None:
+    sample_proof = "v=MCPv1; k=ed25519; p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    settings = Settings(mcp_registry_auth_proof=sample_proof)
+    service = CodingService(
+        cie10_repo=FakeCie10Repo(),
+        loinc_repo=FakeLoincRepo(),
+        who_client=build_mock_who_client(fail=False),
+        settings=settings,
+    )
+    app = create_app(settings=settings, coding_service=service)
+    with TestClient(app) as c:
+        resp = c.get("/.well-known/mcp-registry-auth")
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("text/plain")
+        assert resp.text.strip() == sample_proof
+
 
 def test_validate_cie10_dx_valid_and_parent(client: TestClient) -> None:
     resp = client.get("/v1/validate", params={"code": "e119", "system": "CIE10-DX"})
