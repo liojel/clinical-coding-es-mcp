@@ -40,6 +40,17 @@ class Settings(BaseSettings):
     who_icd11_timeout_seconds: float = 10.0
     who_icd11_cache_ttl_hours: int = 168
 
+    # AEMPS CIMA (medicamentos España — API REST pública gratuita con caché PG)
+    cima_base_url: str = "https://cima.aemps.es/cima/rest"
+    cima_timeout_seconds: float = 10.0
+    cima_cache_ttl_search_hours: int = 24
+    cima_cache_ttl_detail_hours: int = 72
+    cima_cache_ttl_ft_hours: int = 168
+    cima_default_source: str = (
+        "Agencia Española de Medicamentos y Productos Sanitarios (AEMPS — CIMA)"
+    )
+    cima_default_version: str = "CIMA REST API v1"
+
     # Seguridad MCP (anti DNS rebinding) y prueba de dominio Official MCP Registry
     mcp_allowed_hosts: str = "salud.komodohosting.cloud,127.0.0.1:*,localhost:*"
     mcp_registry_auth_proof: str = ""

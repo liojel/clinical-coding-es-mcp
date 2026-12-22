@@ -160,3 +160,173 @@ class MapClinicalTextResponse(ClinicalResponseBase):
     cie11_candidates: list[ClinicalMappingCandidate] = Field(default_factory=list)
     candidates: list[ClinicalMappingCandidate] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Esquemas AEMPS CIMA (Fase 1A — Medicamentos y Fichas Técnicas segmentadas)
+# ---------------------------------------------------------------------------
+
+
+class CimaDocumentLink(BaseModel):
+    tipo: int | None = None
+    tipo_label: str | None = None
+    url_pdf: str | None = None
+    url_html: str | None = None
+    segmentado: bool = False
+    fecha: str | None = None
+
+
+class CimaAtcItem(BaseModel):
+    codigo: str
+    nombre: str
+    nivel: int | None = None
+
+
+class CimaPrincipioActivo(BaseModel):
+    id: int | None = None
+    codigo: str | None = None
+    nombre: str
+    cantidad: str | None = None
+    unidad: str | None = None
+
+
+class CimaPresentacion(BaseModel):
+    cn: str
+    nombre: str | None = None
+    comerc: bool | None = None
+    psum: bool | None = None
+
+
+class CimaSeccionIndex(BaseModel):
+    seccion: str
+    titulo: str
+    orden: int | None = None
+
+
+class CimaMedicamentoSummary(BaseModel):
+    nregistro: str
+    nombre: str
+    dosis: str | None = None
+    lab_titular: str | None = None
+    vtm_nombre: str | None = None
+    forma_farmaceutica: str | None = None
+    vias_administracion: list[str] = Field(default_factory=list)
+    cpresc: str | None = None
+    comerc: bool | None = None
+    receta: bool | None = None
+    generico: bool | None = None
+    conduc: bool | None = None
+    triangulo: bool | None = None
+    huerfano: bool | None = None
+    biosimilar: bool | None = None
+    psum: bool | None = None
+    notas: bool | None = None
+    ema: bool | None = None
+    ft_segmentada: bool = False
+    ft_pdf_url: str | None = None
+    ft_html_url: str | None = None
+    ft_fecha: str | None = None
+    prospecto_pdf_url: str | None = None
+    prospecto_html_url: str | None = None
+
+
+class CimaSubseccionContenido(BaseModel):
+    seccion: str
+    titulo: str
+    texto: str
+
+
+class CimaSeccionContenido(BaseModel):
+    seccion: str
+    titulo: str
+    texto: str
+    subsecciones: list[CimaSubseccionContenido] = Field(default_factory=list)
+    disponible: bool = True
+
+
+class CimaSearchResponse(ClinicalResponseBase):
+    """Respuesta de búsqueda de medicamentos en AEMPS CIMA."""
+
+    query: str | None = None
+    principio_activo: str | None = None
+    atc: str | None = None
+    comercializado: bool = True
+    page: int = 1
+    limit: int = 10
+    total_filas: int = 0
+    results: list[CimaMedicamentoSummary] = Field(default_factory=list)
+    cache_hit: bool = False
+    cache_stale: bool = False
+    warnings: list[str] = Field(default_factory=list)
+
+
+class CimaMedicamentoDetailResponse(ClinicalResponseBase):
+    """Detalle estructurado de un medicamento por nregistro."""
+
+    nregistro: str
+    nombre: str
+    dosis: str | None = None
+    pactivos_texto: str | None = None
+    lab_titular: str | None = None
+    lab_comercializador: str | None = None
+    vtm_nombre: str | None = None
+    forma_farmaceutica: str | None = None
+    vias_administracion: list[str] = Field(default_factory=list)
+    cpresc: str | None = None
+    comerc: bool | None = None
+    receta: bool | None = None
+    generico: bool | None = None
+    conduc: bool | None = None
+    triangulo: bool | None = None
+    huerfano: bool | None = None
+    biosimilar: bool | None = None
+    psum: bool | None = None
+    notas: bool | None = None
+    ema: bool | None = None
+    atcs: list[CimaAtcItem] = Field(default_factory=list)
+    principios_activos: list[CimaPrincipioActivo] = Field(default_factory=list)
+    excipientes: list[str] = Field(default_factory=list)
+    presentaciones: list[CimaPresentacion] = Field(default_factory=list)
+    documentos: list[CimaDocumentLink] = Field(default_factory=list)
+    ft_segmentada: bool = False
+    ft_pdf_url: str | None = None
+    ft_html_url: str | None = None
+    secciones_ft: list[CimaSeccionIndex] = Field(default_factory=list)
+    cache_hit: bool = False
+    cache_stale: bool = False
+    warnings: list[str] = Field(default_factory=list)
+
+
+class CimaSeccionesResponse(ClinicalResponseBase):
+    """Índice de secciones disponibles de la Ficha Técnica."""
+
+    nregistro: str
+    nombre: str
+    segmentada: bool = False
+    ft_pdf_url: str | None = None
+    ft_html_url: str | None = None
+    secciones: list[CimaSeccionIndex] = Field(default_factory=list)
+    cache_hit: bool = False
+    cache_stale: bool = False
+    warnings: list[str] = Field(default_factory=list)
+
+
+class CimaFichaTecnicaResponse(ClinicalResponseBase):
+    """Ficha Técnica segmentada en texto limpio y resumen listo para compartir."""
+
+    nregistro: str
+    nombre: str
+    dosis: str | None = None
+    principios_activos: list[CimaPrincipioActivo] = Field(default_factory=list)
+    atcs: list[CimaAtcItem] = Field(default_factory=list)
+    alertas: dict[str, bool] = Field(default_factory=dict)
+    segmentada: bool = False
+    ft_pdf_url: str | None = None
+    ft_html_url: str | None = None
+    ft_fecha: str | None = None
+    secciones_solicitadas: list[str] = Field(default_factory=list)
+    secciones: list[CimaSeccionContenido] = Field(default_factory=list)
+    resumen_whatsapp: str = ""
+    cache_hit: bool = False
+    cache_stale: bool = False
+    warnings: list[str] = Field(default_factory=list)

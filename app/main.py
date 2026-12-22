@@ -14,7 +14,9 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, Response
 
 from app.api.billing import router as billing_router
+from app.api.medicamentos import router as medicamentos_router
 from app.api.v1 import router as v1_router
+from app.clients.aemps_cima import AempsCimaClient
 from app.clients.who_icd11 import WhoIcd11Client
 from app.config import Settings, get_settings
 from app.db import DatabaseManager
@@ -22,6 +24,7 @@ from app.exceptions import AppError
 from app.mcp_server.server import build_mcp_server
 from app.repositories.billing_repo import BillingRepository
 from app.repositories.cie10_repo import Cie10Repository
+from app.repositories.cima_cache_repo import CimaCacheRepository
 from app.repositories.icd11_cache_repo import Icd11CacheRepository
 from app.repositories.loinc_repo import LoincRepository
 from app.schemas import ErrorDetail, ErrorResponse
@@ -32,6 +35,7 @@ from app.security import (
     is_honey_token_path,
     sanitize_output_data,
 )
+from app.services.cima_service import CimaService
 from app.services.coding_service import CodingService
 from app.services.crypto_billing import hash_api_key
 from app.services.x402_service import (
@@ -80,6 +84,7 @@ def create_app(
     *,
     settings: Settings | None = None,
     coding_service: CodingService | None = None,
+    cima_service: CimaService | None = None,
     defense_guard: ActiveDefenseGuard | None = None,
     billing_repo: Any | None = None,
     billing_http_client: Any | None = None,
@@ -90,6 +95,7 @@ def create_app(
 
     db_manager: DatabaseManager | None = None
     who_client: WhoIcd11Client | None = None
+    cima_client: AempsCimaClient | None = None
     resolved_billing_repo = billing_repo
 
     if coding_service is None:
@@ -116,6 +122,20 @@ def create_app(
             settings=cfg,
         )
 
+    if cima_service is None:
+        cima_cache_repo = (
+            CimaCacheRepository(db_manager.session_factory) if db_manager is not None else None
+        )
+        cima_client = AempsCimaClient(
+            base_url=cfg.cima_base_url,
+            timeout_seconds=cfg.cima_timeout_seconds,
+            cache_repo=cima_cache_repo,
+            ttl_search_hours=cfg.cima_cache_ttl_search_hours,
+            ttl_detail_hours=cfg.cima_cache_ttl_detail_hours,
+            ttl_ft_hours=cfg.cima_cache_ttl_ft_hours,
+        )
+        cima_service = CimaService(cima_client=cima_client, settings=cfg)
+
     guard = defense_guard or ActiveDefenseGuard(
         rate_limit_per_min=cfg.rate_limit_per_min,
         rate_limit_per_day=cfg.rate_limit_per_day,
@@ -135,6 +155,8 @@ def create_app(
             try:
                 yield
             finally:
+                if cima_client is not None:
+                    await cima_client.aclose()
                 if who_client is not None:
                     await who_client.aclose()
                 if db_manager is not None:
@@ -160,6 +182,13 @@ def create_app(
                 "name": "Codificación Clínica",
                 "description": (
                     "Validación, búsqueda híbrida y mapeo determinista de códigos oficiales."
+                ),
+            },
+            {
+                "name": "Medicamentos AEMPS CIMA",
+                "description": (
+                    "Búsqueda oficial de medicamentos y Fichas Técnicas segmentadas "
+                    "(AEMPS CIMA) con caché persistente y stale-while-error."
                 ),
             },
             {
@@ -207,6 +236,7 @@ def create_app(
 
     app.state.settings = cfg
     app.state.coding_service = coding_service
+    app.state.cima_service = cima_service
     app.state.db_manager = db_manager
     app.state.mcp_server = mcp_server
     app.state.defense_guard = guard
@@ -468,6 +498,7 @@ def create_app(
                 "openapi": "/openapi.json",
                 "pricing": "/pricing",
                 "billing_plans": "/v1/billing/plans",
+                "medicamentos": "/v1/medicamentos",
                 "rest_v1": "/v1",
                 "mcp_streamable_http": "/mcp",
             },
@@ -491,6 +522,7 @@ def create_app(
         }
 
     app.include_router(billing_router)
+    app.include_router(medicamentos_router)
     app.include_router(v1_router)
     app.mount("/mcp", mcp_app)
     return app
