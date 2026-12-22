@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from app.api.billing import router as billing_router
 from app.api.v1 import router as v1_router
@@ -425,6 +425,20 @@ def create_app(
             code="INTERNAL_ERROR",
             message="Error interno del servidor.",
             notice=cfg.notice,
+        )
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> Response:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+            '<rect width="64" height="64" rx="14" fill="#0f766e"/>'
+            '<path d="M27 16h10v11h11v10H37v11H27V37H16V27h11z" fill="#e6fffa"/>'
+            "</svg>"
+        )
+        return Response(
+            content=svg,
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "public, max-age=86400"},
         )
 
     @app.get("/", tags=["Servicio"])

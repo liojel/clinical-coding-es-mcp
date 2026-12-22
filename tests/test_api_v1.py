@@ -33,6 +33,10 @@ def test_root_and_health(client: TestClient) -> None:
     assert health.json()["status"] == "ok"
     assert health.json()["who_icd11_mode"] == "remote"
 
+    fav = client.get("/favicon.ico")
+    assert fav.status_code == 200
+    assert "image/svg+xml" in fav.headers["content-type"]
+
 
 def test_validate_cie10_dx_valid_and_parent(client: TestClient) -> None:
     resp = client.get("/v1/validate", params={"code": "e119", "system": "CIE10-DX"})

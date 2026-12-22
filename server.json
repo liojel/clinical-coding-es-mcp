@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.liojel/clinical-coding-es-mcp",
+  "title": "Codificación Clínica en Español MCP (CIE-10-ES, CIE-11, LOINC)",
+  "description": "CIE-10-ES 2026, CIE-11 OMS y LOINC 2.83 (ES/AR/MX) en español. Sin PII; API Key o x402.",
+  "version": "0.2.0",
+  "repository": {
+    "url": "https://github.com/liojel/clinical-coding-es-mcp",
+    "source": "github"
+  },
+  "websiteUrl": "https://salud.komodohosting.cloud/pricing",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://salud.komodohosting.cloud/mcp/"
+    }
+  ]
+}
