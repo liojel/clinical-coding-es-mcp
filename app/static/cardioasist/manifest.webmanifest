@@ -1,4 +1,5 @@
 {
+  "id": "/cardioasist/",
   "name": "CardioAsist — Referencia Clínica",
   "short_name": "CardioAsist",
   "description": "Buscador móvil-first de fármacos AEMPS CIMA y códigos CIE-10/CIE-11/LOINC sin datos de pacientes.",
@@ -11,10 +12,22 @@
   "lang": "es",
   "icons": [
     {
+      "src": "/cardioasist/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/cardioasist/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
       "src": "/cardioasist/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

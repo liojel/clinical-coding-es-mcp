@@ -171,6 +171,9 @@ def _make_app(
 
 
 def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
+    import json
+    import struct
+
     app, _ = _make_app()
     total_bytes = sum(p.stat().st_size for p in STATIC_DIR.iterdir() if p.is_file())
     assert total_bytes < 150_000, f"PWA excede 150 KB: {total_bytes} bytes"
@@ -187,6 +190,8 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             "/cardioasist/manifest.webmanifest",
             "/cardioasist/sw.js",
             "/cardioasist/icon.svg",
+            "/cardioasist/icon-192.png",
+            "/cardioasist/icon-512.png",
         ):
             resp = c.get(path)
             assert resp.status_code == 200, path
@@ -195,8 +200,31 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             assert resp.headers.get("referrer-policy") == "no-referrer"
             if path.endswith("sw.js"):
                 assert resp.headers.get("service-worker-allowed") == "/cardioasist/"
+                assert "cardioasist-shell-v2" in resp.text
+                assert "/cardioasist/icon-192.png" in resp.text
+                assert "/cardioasist/icon-512.png" in resp.text
             if path.endswith("manifest.webmanifest"):
                 assert "application/manifest+json" in resp.headers.get("content-type", "")
+                manifest = json.loads(resp.text)
+                png_icons = {
+                    (ic["sizes"], ic["type"], ic["purpose"])
+                    for ic in manifest["icons"]
+                    if ic["type"] == "image/png"
+                }
+                assert ("192x192", "image/png", "any maskable") in png_icons
+                assert ("512x512", "image/png", "any maskable") in png_icons
+            if path.endswith("icon-192.png"):
+                assert resp.headers.get("content-type") == "image/png"
+                assert resp.content[:8] == b"\x89PNG\r\n\x1a\n"
+                assert struct.unpack(">II", resp.content[16:24]) == (192, 192)
+            if path.endswith("icon-512.png"):
+                assert resp.headers.get("content-type") == "image/png"
+                assert resp.content[:8] == b"\x89PNG\r\n\x1a\n"
+                assert struct.unpack(">II", resp.content[16:24]) == (512, 512)
+            if path == "/cardioasist/":
+                assert 'id="install-btn"' in resp.text
+                assert 'href="/cardioasist/icon-192.png"' in resp.text
+                assert 'id="ios-install-hint"' in resp.text
 
         assert c.get("/cardioasist/..%2F..%2F.env").status_code == 404
         assert c.get("/cardioasist/no-existe.js").status_code == 404

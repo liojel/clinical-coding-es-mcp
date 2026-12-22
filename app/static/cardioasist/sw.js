@@ -1,6 +1,6 @@
 "use strict";
 
-const SHELL_CACHE = "cardioasist-shell-v1";
+const SHELL_CACHE = "cardioasist-shell-v2";
 const API_CACHE = "cardioasist-api-v1";
 const MAX_API_ENTRIES = 30;
 
@@ -10,6 +10,8 @@ const SHELL_ASSETS = [
   "/cardioasist/app.js",
   "/cardioasist/manifest.webmanifest",
   "/cardioasist/icon.svg",
+  "/cardioasist/icon-192.png",
+  "/cardioasist/icon-512.png",
 ];
 
 self.addEventListener("install", (event) => {
@@ -76,7 +78,16 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname.startsWith("/cardioasist/")) {
     event.respondWith(
-      caches.match(req).then((cached) => cached || fetch(req))
+      fetch(req)
+        .then(async (resp) => {
+          if (resp.ok) {
+            const clone = resp.clone();
+            const cache = await caches.open(SHELL_CACHE);
+            await cache.put(req, clone);
+          }
+          return resp;
+        })
+        .catch(() => caches.match(req))
     );
   }
 });

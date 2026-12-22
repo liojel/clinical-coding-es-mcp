@@ -31,6 +31,8 @@ ALLOWED_ASSETS: dict[str, str] = {
     "manifest.webmanifest": "application/manifest+json; charset=utf-8",
     "sw.js": "application/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
 }
 
 PWA_SECURITY_HEADERS: dict[str, str] = {

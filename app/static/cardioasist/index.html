@@ -7,7 +7,8 @@
   <meta name="description" content="CardioAsist: referencia rápida AEMPS CIMA, CIE-10-ES, CIE-11 y LOINC sin PII." />
   <link rel="manifest" href="/cardioasist/manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="/cardioasist/icon.svg" />
-  <link rel="apple-touch-icon" href="/cardioasist/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/cardioasist/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/cardioasist/icon-192.png" />
   <link rel="stylesheet" href="/cardioasist/styles.css" />
   <title>CardioAsist</title>
 </head>
@@ -46,8 +47,16 @@
           <div id="session-meta" class="muted tiny">Sesión activa</div>
         </div>
       </div>
-      <button id="logout-btn" type="button" class="btn-ghost">Salir</button>
+      <div class="topbar-actions">
+        <button id="install-btn" type="button" class="btn-install" hidden>Instalar</button>
+        <button id="logout-btn" type="button" class="btn-ghost">Salir</button>
+      </div>
     </header>
+
+    <div id="ios-install-hint" class="ios-hint" hidden>
+      <span>En iPhone/iPad: pulsa <strong>Compartir → Añadir a pantalla de inicio</strong>.</span>
+      <button id="ios-hint-close" type="button" class="btn-ghost tiny">OK</button>
+    </div>
 
     <div class="pii-strip">
       Referencia oficial AEMPS CIMA / CIE / LOINC · <strong>Cero datos de pacientes (PII)</strong>

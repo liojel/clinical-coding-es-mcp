@@ -3,6 +3,7 @@
 
   const STORAGE_FAVS = "cardioasist_favs_v1";
   const STORAGE_RECENT = "cardioasist_recent_v1";
+  const STORAGE_IOS_HINT = "cardioasist_ios_hint_dismissed_v1";
   const MAX_RECENT = 20;
 
   const $ = (id) => document.getElementById(id);
@@ -11,7 +12,40 @@
     currentDrug: null,
     activeAtc: "",
     session: null,
+    deferredPrompt: null,
   };
+
+  function isStandaloneMode() {
+    return (
+      (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function isIosSafari() {
+    const ua = window.navigator.userAgent || "";
+    const isIos = /iPhone|iPad|iPod/i.test(ua);
+    const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);
+    return isIos && isSafari;
+  }
+
+  function syncInstallUi() {
+    const btn = $("install-btn");
+    const iosHint = $("ios-install-hint");
+    if (isStandaloneMode()) {
+      btn.hidden = true;
+      iosHint.hidden = true;
+      return;
+    }
+    btn.hidden = !state.deferredPrompt;
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem(STORAGE_IOS_HINT) === "1";
+    } catch {
+      dismissed = false;
+    }
+    iosHint.hidden = !(isIosSafari() && !dismissed && !state.deferredPrompt);
+  }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -546,5 +580,43 @@
     });
   }
 
+  window.addEventListener("beforeinstallprompt", (ev) => {
+    ev.preventDefault();
+    state.deferredPrompt = ev;
+    syncInstallUi();
+  });
+
+  window.addEventListener("appinstalled", () => {
+    state.deferredPrompt = null;
+    syncInstallUi();
+    showToast("CardioAsist instalada");
+  });
+
+  $("install-btn").addEventListener("click", async () => {
+    if (!state.deferredPrompt) return;
+    const promptEvent = state.deferredPrompt;
+    state.deferredPrompt = null;
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice && choice.outcome === "accepted") {
+        showToast("Instalando CardioAsist...");
+      }
+    } catch {
+      /* usuario canceló */
+    }
+    syncInstallUi();
+  });
+
+  $("ios-hint-close").addEventListener("click", () => {
+    $("ios-install-hint").hidden = true;
+    try {
+      localStorage.setItem(STORAGE_IOS_HINT, "1");
+    } catch {
+      /* noop */
+    }
+  });
+
+  syncInstallUi();
   bootstrapAuth();
 })();
