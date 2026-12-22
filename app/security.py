@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
 import ipaddress
+import json
 import logging
 import re
 import threading
@@ -215,6 +218,76 @@ def is_authorized_request(
         return True
 
     return False
+
+
+CARDIOASIST_SESSION_COOKIE = "kmd_ca_session"
+
+
+def resolve_session_secret(session_secret: str, fallback_api_key: str = "") -> str:
+    """Devuelve el secreto HMAC para cookies de sesión CardioAsist (sin exponer API_KEY)."""
+    explicit = (session_secret or "").strip()
+    if explicit:
+        return explicit
+    fallback = (fallback_api_key or "").strip()
+    if fallback:
+        return hashlib.sha256(f"cardioasist-session:{fallback}".encode()).hexdigest()
+    return ""
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(encoded: str) -> bytes:
+    padding = "=" * (-len(encoded) % 4)
+    return base64.urlsafe_b64decode((encoded + padding).encode("ascii"))
+
+
+def sign_cardioasist_session(
+    api_key_id: int,
+    secret: str,
+    ttl_seconds: int = 2592000,
+) -> str:
+    """Firma un token de sesión compacto (kid + exp) con HMAC-SHA256."""
+    exp = int(time.time()) + max(60, int(ttl_seconds))
+    payload_bytes = json.dumps(
+        {"kid": int(api_key_id), "exp": exp},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    payload_b64 = _b64url_encode(payload_bytes)
+    sig_hex = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload_b64}.{sig_hex}"
+
+
+def verify_cardioasist_session(token: str | None, secret: str) -> dict[str, Any] | None:
+    """Verifica firma HMAC-SHA256 y expiración de la cookie kmd_ca_session."""
+    if not token or not secret:
+        return None
+    parts = token.strip().split(".")
+    if len(parts) != 2:
+        return None
+    payload_b64, sig_hex = parts
+    expected_sig = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(sig_hex, expected_sig):
+        return None
+    try:
+        data = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        kid = int(data["kid"])
+        exp = int(data["exp"])
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return None
+    if kid <= 0 or exp <= int(time.time()):
+        return None
+    return {"api_key_id": kid, "exp": exp}
 
 
 AlertSender = Callable[[str], Any]

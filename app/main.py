@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
+import time
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -13,7 +15,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, Response
 
+from app.api.admin import router as admin_router
 from app.api.billing import router as billing_router
+from app.api.cardioasist import router as cardioasist_router
 from app.api.medicamentos import router as medicamentos_router
 from app.api.v1 import router as v1_router
 from app.clients.aemps_cima import AempsCimaClient
@@ -27,13 +31,17 @@ from app.repositories.cie10_repo import Cie10Repository
 from app.repositories.cima_cache_repo import CimaCacheRepository
 from app.repositories.icd11_cache_repo import Icd11CacheRepository
 from app.repositories.loinc_repo import LoincRepository
+from app.repositories.usage_repo import UsageRepository, normalize_usage_endpoint
 from app.schemas import ErrorDetail, ErrorResponse
 from app.security import (
+    CARDIOASIST_SESSION_COOKIE,
     ActiveDefenseGuard,
     get_real_client_ip,
     is_authorized_request,
     is_honey_token_path,
+    resolve_session_secret,
     sanitize_output_data,
+    verify_cardioasist_session,
 )
 from app.services.cima_service import CimaService
 from app.services.coding_service import CodingService
@@ -44,7 +52,15 @@ from app.services.x402_service import (
     verify_and_settle,
 )
 
-PUBLIC_V1_PATHS = frozenset({"/v1/billing/plans", "/v1/billing/verify-usdt", "/v1/billing/me"})
+PUBLIC_V1_PATHS = frozenset(
+    {
+        "/v1/billing/plans",
+        "/v1/billing/verify-usdt",
+        "/v1/billing/me",
+        "/v1/cardioasist/session",
+        "/v1/cardioasist/logout",
+    }
+)
 
 logger = logging.getLogger("clinical_coding_es")
 
@@ -87,9 +103,10 @@ def create_app(
     cima_service: CimaService | None = None,
     defense_guard: ActiveDefenseGuard | None = None,
     billing_repo: Any | None = None,
+    usage_repo: Any | None = None,
     billing_http_client: Any | None = None,
 ) -> FastAPI:
-    """Construye la aplicación FastAPI montando REST /v1, /pricing, MCP /mcp y Active Defense."""
+    """Construye la aplicación FastAPI montando REST /v1, /cardioasist/, /pricing y /mcp."""
     cfg = settings or get_settings()
     logging.basicConfig(level=getattr(logging, cfg.log_level.upper(), logging.INFO))
 
@@ -97,12 +114,15 @@ def create_app(
     who_client: WhoIcd11Client | None = None
     cima_client: AempsCimaClient | None = None
     resolved_billing_repo = billing_repo
+    resolved_usage_repo = usage_repo
 
     if coding_service is None:
         db_manager = DatabaseManager(cfg.database_url)
         cache_repo = Icd11CacheRepository(db_manager.session_factory)
         if resolved_billing_repo is None:
             resolved_billing_repo = BillingRepository(db_manager.session_factory)
+        if resolved_usage_repo is None:
+            resolved_usage_repo = UsageRepository(db_manager.session_factory)
         who_client = WhoIcd11Client(
             base_url=cfg.who_icd11_base_url,
             release=cfg.who_icd11_release,
@@ -241,6 +261,7 @@ def create_app(
     app.state.mcp_server = mcp_server
     app.state.defense_guard = guard
     app.state.billing_repo = resolved_billing_repo
+    app.state.usage_repo = resolved_usage_repo
     app.state.billing_http_client = billing_http_client
 
     if cfg.parsed_cors_origins:
@@ -262,8 +283,46 @@ def create_app(
 
     @app.middleware("http")
     async def active_defense_middleware(request: Request, call_next):
+        started = time.perf_counter()
         client_ip = get_real_client_ip(request)
         path = request.url.path
+        is_tracked_route = (
+            request.method != "OPTIONS"
+            and (path.startswith("/v1") or path.startswith("/mcp"))
+            and not path.startswith("/v1/admin")
+        )
+        actor_type = "public"
+        api_key_id: int | None = None
+
+        def _schedule_usage(resp: Response) -> Response:
+            repo_usage = app.state.usage_repo
+            if is_tracked_route and repo_usage is not None:
+                route_obj = request.scope.get("route")
+                route_path = getattr(route_obj, "path", None)
+                endpoint = normalize_usage_endpoint(path, route_path)
+                latency_ms = max(0, int((time.perf_counter() - started) * 1000))
+                cache_hit = bool(getattr(request.state, "cache_hit", False))
+                asyncio.create_task(
+                    repo_usage.record_daily_usage(
+                        actor_type=actor_type,
+                        api_key_id=api_key_id,
+                        endpoint=endpoint,
+                        status_code=resp.status_code,
+                        latency_ms=latency_ms,
+                        cache_hit=cache_hit,
+                    )
+                )
+            return resp
+
+        def _clear_ca_cookie(resp: Response) -> Response:
+            resp.delete_cookie(
+                key=CARDIOASIST_SESSION_COOKIE,
+                path="/",
+                httponly=True,
+                secure=cfg.cardioasist_cookie_secure,
+                samesite="strict",
+            )
+            return resp
 
         if is_honey_token_path(path):
             if guard.is_whitelisted(client_ip):
@@ -301,12 +360,30 @@ def create_app(
         if path.startswith("/v1") or path.startswith("/mcp"):
             allowed, reason = guard.check_rate_limit(client_ip)
             if not allowed:
+                return _schedule_usage(
+                    _error_response(
+                        status_code=429,
+                        code="RATE_LIMITED",
+                        message=reason,
+                        notice=cfg.notice,
+                    )
+                )
+
+        # Endpoints administrativos: exclusivamente API_KEY maestra
+        if request.method != "OPTIONS" and path.startswith("/v1/admin"):
+            expected_master = cfg.api_key.strip()
+            candidate_key = _extract_client_api_key(request)
+            if not expected_master or not candidate_key or not hmac.compare_digest(
+                candidate_key, expected_master
+            ):
                 return _error_response(
-                    status_code=429,
-                    code="RATE_LIMITED",
-                    message=reason,
+                    status_code=401,
+                    code="UNAUTHORIZED",
+                    message="Se requiere la API_KEY maestra para endpoints administrativos.",
                     notice=cfg.notice,
                 )
+            request.state.auth_verified = True
+            return await call_next(request)
 
         needs_auth = (
             request.method != "OPTIONS"
@@ -322,49 +399,120 @@ def create_app(
                 or cfg.rapidapi_proxy_secret.strip()
                 or (cfg.x402_enabled and cfg.x402_pay_to_wallet.strip())
             )
+            master_key = cfg.api_key.strip()
+            rapid_secret = cfg.rapidapi_proxy_secret.strip()
+            header_key = _extract_client_api_key(request)
+            header_rapid = (request.headers.get("x-rapidapi-proxy-secret") or "").strip()
+
             if not auth_enforced:
                 request.state.auth_verified = True
+            elif master_key and header_key and hmac.compare_digest(header_key, master_key):
+                request.state.auth_verified = True
+                actor_type = "master"
+            elif rapid_secret and header_rapid and hmac.compare_digest(header_rapid, rapid_secret):
+                request.state.auth_verified = True
+                actor_type = "rapidapi"
             elif is_authorized_request(
                 expected_api_key=cfg.api_key,
                 expected_rapidapi_secret=cfg.rapidapi_proxy_secret,
                 x_api_key=request.headers.get("x-api-key"),
                 authorization=request.headers.get("authorization"),
                 x_rapidapi_proxy_secret=request.headers.get("x-rapidapi-proxy-secret"),
-            ) and (cfg.api_key.strip() or cfg.rapidapi_proxy_secret.strip()):
+            ) and (master_key or rapid_secret):
                 request.state.auth_verified = True
+                actor_type = "master"
             else:
-                client_token = _extract_client_api_key(request)
                 repo = app.state.billing_repo
-                if client_token and repo is not None:
-                    consume = await repo.consume_api_key_quota(hash_api_key(client_token))
+                if header_key and repo is not None:
+                    consume = await repo.consume_api_key_quota(hash_api_key(header_key))
                     status_key = consume.get("status")
                     if status_key == "valid":
                         request.state.auth_verified = True
+                        actor_type = "api_key"
+                        api_key_id = consume.get("api_key_id")
                     elif status_key == "quota_exceeded":
-                        return _error_response(
-                            status_code=429,
-                            code="QUOTA_EXCEEDED",
-                            message=(
-                                "Cuota mensual de API Key agotada. "
-                                f"Renueva sin PayPal en {cfg.public_base_url}/pricing."
-                            ),
-                            details={"pricing_url": f"{cfg.public_base_url}/pricing"},
-                            notice=cfg.notice,
+                        actor_type = "api_key"
+                        return _schedule_usage(
+                            _error_response(
+                                status_code=429,
+                                code="QUOTA_EXCEEDED",
+                                message=(
+                                    "Cuota mensual de API Key agotada. "
+                                    f"Renueva sin PayPal en {cfg.public_base_url}/pricing."
+                                ),
+                                details={"pricing_url": f"{cfg.public_base_url}/pricing"},
+                                notice=cfg.notice,
+                            )
                         )
                     elif status_key == "expired":
-                        return _error_response(
-                            status_code=401,
-                            code="KEY_EXPIRED",
-                            message=(
-                                "API Key expirada. "
-                                f"Renueva sin PayPal en {cfg.public_base_url}/pricing."
-                            ),
-                            details={"pricing_url": f"{cfg.public_base_url}/pricing"},
-                            notice=cfg.notice,
+                        actor_type = "api_key"
+                        return _schedule_usage(
+                            _error_response(
+                                status_code=401,
+                                code="KEY_EXPIRED",
+                                message=(
+                                    "API Key expirada. "
+                                    f"Renueva sin PayPal en {cfg.public_base_url}/pricing."
+                                ),
+                                details={"pricing_url": f"{cfg.public_base_url}/pricing"},
+                                notice=cfg.notice,
+                            )
                         )
+
+                # Autenticación de colega CardioAsist vía cookie HttpOnly (solo /v1/*)
+                if not getattr(request.state, "auth_verified", False) and path.startswith("/v1"):
+                    ca_cookie = request.cookies.get(CARDIOASIST_SESSION_COOKIE)
+                    if ca_cookie:
+                        actor_type = "cardioasist_session"
+                        session_secret = resolve_session_secret(
+                            cfg.cardioasist_session_secret, cfg.api_key
+                        )
+                        claims = verify_cardioasist_session(ca_cookie, session_secret)
+                        if claims is None or repo is None:
+                            return _schedule_usage(
+                                _clear_ca_cookie(
+                                    _error_response(
+                                        status_code=401,
+                                        code="SESSION_INVALID",
+                                        message="Sesión inválida o expirada. Ingresa tu llave.",
+                                        notice=cfg.notice,
+                                    )
+                                )
+                            )
+                        kid = int(claims["api_key_id"])
+                        consume = await repo.consume_api_key_quota_by_id(kid)
+                        status_key = consume.get("status")
+                        if status_key == "valid":
+                            request.state.auth_verified = True
+                            api_key_id = kid
+                        elif status_key == "quota_exceeded":
+                            api_key_id = kid
+                            return _schedule_usage(
+                                _error_response(
+                                    status_code=429,
+                                    code="QUOTA_EXCEEDED",
+                                    message="Cuota mensual de esta llave agotada.",
+                                    notice=cfg.notice,
+                                )
+                            )
+                        else:
+                            api_key_id = kid if status_key != "not_found" else None
+                            return _schedule_usage(
+                                _clear_ca_cookie(
+                                    _error_response(
+                                        status_code=401,
+                                        code="SESSION_REVOKED",
+                                        message=(
+                                            "La llave asociada a esta sesión fue revocada o expiró."
+                                        ),
+                                        notice=cfg.notice,
+                                    )
+                                )
+                            )
 
                 if not getattr(request.state, "auth_verified", False):
                     if cfg.x402_enabled and cfg.x402_pay_to_wallet.strip():
+                        actor_type = "x402"
                         resource_url = f"{cfg.public_base_url.rstrip('/')}{path}"
                         body_402, requirement, header_b64 = build_payment_required_payload(
                             resource_url=resource_url,
@@ -377,10 +525,12 @@ def create_app(
                             or ""
                         ).strip()
                         if not payment_sig:
-                            return JSONResponse(
-                                status_code=402,
-                                content=body_402,
-                                headers={"PAYMENT-REQUIRED": header_b64},
+                            return _schedule_usage(
+                                JSONResponse(
+                                    status_code=402,
+                                    content=body_402,
+                                    headers={"PAYMENT-REQUIRED": header_b64},
+                                )
                             )
                         settled = await verify_and_settle(
                             payment_header_b64=payment_sig,
@@ -392,10 +542,12 @@ def create_app(
                             body_402["error"] = sanitize_output_data(
                                 str(settled.get("reason") or "Pago x402 inválido.")
                             )
-                            return JSONResponse(
-                                status_code=402,
-                                content=body_402,
-                                headers={"PAYMENT-REQUIRED": header_b64},
+                            return _schedule_usage(
+                                JSONResponse(
+                                    status_code=402,
+                                    content=body_402,
+                                    headers={"PAYMENT-REQUIRED": header_b64},
+                                )
                             )
                         request.state.auth_verified = True
                         x402_response_header = str(settled["payment_response_header"])
@@ -412,20 +564,22 @@ def create_app(
                                 )
                             )
                     else:
-                        return _error_response(
-                            status_code=401,
-                            code="UNAUTHORIZED",
-                            message=(
-                                "Se requiere una cabecera 'X-API-Key' o "
-                                "'Authorization: Bearer' válida."
-                            ),
-                            notice=cfg.notice,
+                        return _schedule_usage(
+                            _error_response(
+                                status_code=401,
+                                code="UNAUTHORIZED",
+                                message=(
+                                    "Se requiere una cabecera 'X-API-Key' o "
+                                    "'Authorization: Bearer' válida."
+                                ),
+                                notice=cfg.notice,
+                            )
                         )
 
         response = await call_next(request)
         if x402_response_header:
             response.headers["PAYMENT-RESPONSE"] = x402_response_header
-        return response
+        return _schedule_usage(response)
 
     @app.exception_handler(AppError)
     async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
@@ -497,6 +651,7 @@ def create_app(
                 "docs": "/docs",
                 "openapi": "/openapi.json",
                 "pricing": "/pricing",
+                "cardioasist": "/cardioasist/",
                 "billing_plans": "/v1/billing/plans",
                 "medicamentos": "/v1/medicamentos",
                 "rest_v1": "/v1",
@@ -521,7 +676,9 @@ def create_app(
             "notice": cfg.notice,
         }
 
+    app.include_router(admin_router)
     app.include_router(billing_router)
+    app.include_router(cardioasist_router)
     app.include_router(medicamentos_router)
     app.include_router(v1_router)
     app.mount("/mcp", mcp_app)

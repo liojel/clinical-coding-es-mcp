@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1220" />
+  <meta name="description" content="CardioAsist: referencia rápida AEMPS CIMA, CIE-10-ES, CIE-11 y LOINC sin PII." />
+  <link rel="manifest" href="/cardioasist/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/cardioasist/icon.svg" />
+  <link rel="apple-touch-icon" href="/cardioasist/icon.svg" />
+  <link rel="stylesheet" href="/cardioasist/styles.css" />
+  <title>CardioAsist</title>
+</head>
+<body>
+  <div id="auth-screen" class="auth-screen" hidden>
+    <div class="auth-card">
+      <div class="brand-row">
+        <img src="/cardioasist/icon.svg" alt="CardioAsist" class="brand-icon" />
+        <div>
+          <h1>CardioAsist</h1>
+          <p class="muted">Referencia clínica rápida · AEMPS CIMA + CIE/LOINC</p>
+        </div>
+      </div>
+      <p class="auth-copy">
+        Acceso exclusivo para colegas autorizados mediante llave personal nominativa.
+        La sesión se guarda de forma segura en una cookie <strong>HttpOnly</strong> por 30 días.
+      </p>
+      <form id="login-form" autocomplete="off">
+        <label for="api-key-input">Llave de acceso</label>
+        <input id="api-key-input" type="password" placeholder="kmd_clin_..." required />
+        <button id="login-btn" type="submit" class="btn-primary">Activar acceso</button>
+      </form>
+      <p id="login-error" class="error-text" hidden></p>
+      <div class="pii-banner">
+        Herramienta de referencia profesional. <strong>No introducir datos de pacientes (cero PII).</strong>
+      </div>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="brand-inline">
+        <img src="/cardioasist/icon.svg" alt="CardioAsist" class="brand-icon-sm" />
+        <div>
+          <div class="brand-title">CardioAsist</div>
+          <div id="session-meta" class="muted tiny">Sesión activa</div>
+        </div>
+      </div>
+      <button id="logout-btn" type="button" class="btn-ghost">Salir</button>
+    </header>
+
+    <div class="pii-strip">
+      Referencia oficial AEMPS CIMA / CIE / LOINC · <strong>Cero datos de pacientes (PII)</strong>
+    </div>
+
+    <main class="content">
+      <!-- Vista Fármacos (CIMA) -->
+      <section id="view-drugs" class="view">
+        <form id="drug-search-form" class="search-bar">
+          <input id="drug-query" type="search" placeholder="Buscar fármaco (ej. enalapril, atorvastatina)..." />
+          <button type="submit" class="btn-primary">Buscar</button>
+        </form>
+        <div class="chip-row" aria-label="Filtros cardiológicos rápidos">
+          <button type="button" class="chip" data-atc="C09">C09 IECA/ARA-II</button>
+          <button type="button" class="chip" data-atc="C07">C07 Betabloqueantes</button>
+          <button type="button" class="chip" data-atc="B01A">B01A Antitrombóticos</button>
+          <button type="button" class="chip" data-atc="C01B">C01B Antiarrítmicos</button>
+          <button type="button" class="chip" data-atc="C10AA">C10AA Estatinas</button>
+        </div>
+        <div id="drug-status" class="muted small status-line"></div>
+        <div id="drug-results" class="card-list"></div>
+        <div id="drug-detail" class="detail-panel" hidden></div>
+      </section>
+
+      <!-- Vista Códigos (CIE-10 / CIE-11 / LOINC) -->
+      <section id="view-codes" class="view" hidden>
+        <form id="code-search-form" class="code-form">
+          <div class="select-row">
+            <select id="code-system" aria-label="Sistema de codificación">
+              <option value="CIE10-DX">CIE-10-ES Diagnósticos</option>
+              <option value="CIE10-PCS">CIE-10-ES Procedimientos</option>
+              <option value="CIE11">CIE-11 (OMS)</option>
+              <option value="LOINC">LOINC Laboratorio</option>
+            </select>
+            <select id="loinc-region" aria-label="Región LOINC" hidden>
+              <option value="es">ES (España)</option>
+              <option value="ar">AR (Argentina)</option>
+              <option value="mx">MX (México)</option>
+            </select>
+          </div>
+          <div class="search-bar">
+            <input id="code-query" type="search" placeholder="Ej. insuficiencia cardiaca, troponina..." />
+            <button type="submit" class="btn-primary">Buscar</button>
+          </div>
+        </form>
+        <div id="code-status" class="muted small status-line"></div>
+        <div id="code-results" class="card-list"></div>
+      </section>
+
+      <!-- Vista Favoritos y Recientes (100% local) -->
+      <section id="view-favs" class="view" hidden>
+        <div class="section-head">
+          <h2>Favoritos locales</h2>
+          <button id="clear-favs-btn" type="button" class="btn-ghost tiny">Vaciar</button>
+        </div>
+        <div id="fav-list" class="card-list"></div>
+
+        <div class="section-head spaced">
+          <h2>Recientes</h2>
+          <button id="clear-recent-btn" type="button" class="btn-ghost tiny">Limpiar</button>
+        </div>
+        <div id="recent-list" class="card-list"></div>
+        <p class="muted tiny local-note">
+          Solo se guardan identificadores públicos (nregistro/código) en este dispositivo.
+        </p>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Navegación principal">
+      <button type="button" class="nav-btn active" data-tab="drugs">Fármacos</button>
+      <button type="button" class="nav-btn" data-tab="codes">Códigos</button>
+      <button type="button" class="nav-btn" data-tab="favs">Favoritos</button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/cardioasist/app.js" defer></script>
+</body>
+</html>

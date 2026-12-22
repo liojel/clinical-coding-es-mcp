@@ -36,6 +36,7 @@ router = APIRouter(
     ),
 )
 async def search_medicamentos(
+    request: Request,
     query: str | None = Query(
         default=None,
         description="Nombre comercial o término del medicamento (p. ej. enalapril).",
@@ -56,7 +57,7 @@ async def search_medicamentos(
     page: int = Query(default=1, ge=1, description="Página de resultados de CIMA."),
     service: CimaService = Depends(get_cima_service),
 ) -> CimaSearchResponse:
-    return await service.search(
+    res = await service.search(
         query=query,
         principio_activo=principio_activo,
         atc=atc,
@@ -64,6 +65,8 @@ async def search_medicamentos(
         limit=limit,
         page=page,
     )
+    request.state.cache_hit = bool(res.cache_hit)
+    return res
 
 
 @router.get(
@@ -77,9 +80,12 @@ async def search_medicamentos(
 )
 async def get_medicamento_detail(
     nregistro: str,
+    request: Request,
     service: CimaService = Depends(get_cima_service),
 ) -> CimaMedicamentoDetailResponse:
-    return await service.get_detail(nregistro=nregistro)
+    res = await service.get_detail(nregistro=nregistro)
+    request.state.cache_hit = bool(res.cache_hit)
+    return res
 
 
 @router.get(
@@ -90,9 +96,12 @@ async def get_medicamento_detail(
 )
 async def get_medicamento_secciones(
     nregistro: str,
+    request: Request,
     service: CimaService = Depends(get_cima_service),
 ) -> CimaSeccionesResponse:
-    return await service.get_secciones(nregistro=nregistro)
+    res = await service.get_secciones(nregistro=nregistro)
+    request.state.cache_hit = bool(res.cache_hit)
+    return res
 
 
 @router.get(
@@ -107,10 +116,13 @@ async def get_medicamento_secciones(
 )
 async def get_medicamento_ficha(
     nregistro: str,
+    request: Request,
     secciones: str | None = Query(
         default=None,
         description="Lista CSV opcional de secciones (p. ej. 4.1,4.2,4.3,4.4).",
     ),
     service: CimaService = Depends(get_cima_service),
 ) -> CimaFichaTecnicaResponse:
-    return await service.get_ficha_tecnica(nregistro=nregistro, secciones=secciones)
+    res = await service.get_ficha_tecnica(nregistro=nregistro, secciones=secciones)
+    request.state.cache_hit = bool(res.cache_hit)
+    return res

@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     api_key: str = ""
     rapidapi_proxy_secret: str = ""
 
+    # Sesión segura CardioAsist PWA (cookie HttpOnly firmada con HMAC-SHA256)
+    cardioasist_session_secret: str = ""
+    cardioasist_session_ttl_seconds: int = 2592000
+    cardioasist_cookie_secure: bool = True
+
     # Monetización soberana 100% sin PayPal (USDT BEP-20 + DePay + x402 USDC Base)
     public_base_url: str = "https://salud.komodohosting.cloud"
     pay_usdt_bsc_wallet: str = ""

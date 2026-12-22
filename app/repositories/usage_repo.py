@@ -1,0 +1,248 @@
+"""Repositorio PostgreSQL para tracking agregado diario de uso de API (cero PII)."""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.exceptions import DatabaseUnavailableError
+
+logger = logging.getLogger("clinical_coding_es.usage_repo")
+
+_NREG_PATH_RE = re.compile(r"^/v1/medicamentos/([^/]+)(/.*)?$")
+_VALID_ACTORS = frozenset(
+    {"api_key", "master", "rapidapi", "x402", "cardioasist_session", "public"}
+)
+
+
+def normalize_usage_endpoint(path: str, route_path: str | None = None) -> str:
+    """Normaliza la ruta para analítica diaria garantizando cero query strings ni IDs crudos."""
+    candidate = (route_path or path or "/").split("?", 1)[0].strip()
+    if not candidate.startswith("/"):
+        candidate = "/" + candidate
+    if candidate.startswith("/mcp"):
+        return "/mcp"
+    if candidate.startswith("/v1/medicamentos/") and not candidate.startswith(
+        "/v1/medicamentos/search"
+    ):
+        match = _NREG_PATH_RE.match(candidate)
+        if match and match.group(1) != "{nregistro}":
+            suffix = match.group(2) or ""
+            return f"/v1/medicamentos/{{nregistro}}{suffix}"
+    return candidate[:120]
+
+
+def _status_to_class(status_code: int) -> str:
+    if status_code >= 500:
+        return "5xx"
+    if status_code >= 400:
+        return "4xx"
+    return "2xx"
+
+
+class UsageRepository:
+    """Acceso 100% parametrizado a public.api_usage_daily (solo agregados, cero PII)."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def record_daily_usage(
+        self,
+        *,
+        actor_type: str,
+        api_key_id: int | None,
+        endpoint: str,
+        status_code: int,
+        latency_ms: int,
+        cache_hit: bool = False,
+    ) -> None:
+        """UPSERT best-effort no bloqueante en public.api_usage_daily."""
+        safe_actor = actor_type if actor_type in _VALID_ACTORS else "public"
+        status_class = _status_to_class(int(status_code))
+        is_error = 1 if int(status_code) >= 400 else 0
+        hit_inc = 1 if cache_hit else 0
+        safe_latency = max(0, int(latency_ms))
+        safe_endpoint = normalize_usage_endpoint(endpoint)
+
+        stmt = text(
+            """
+            INSERT INTO public.api_usage_daily (
+                usage_date, actor_type, api_key_id, endpoint, status_class,
+                request_count, cache_hits, total_latency_ms, error_count, updated_at
+            )
+            VALUES (
+                CURRENT_DATE,
+                CAST(:actor_type AS text),
+                CAST(:api_key_id AS bigint),
+                CAST(:endpoint AS text),
+                CAST(:status_class AS text),
+                1,
+                CAST(:cache_hits AS integer),
+                CAST(:latency_ms AS bigint),
+                CAST(:error_count AS integer),
+                now()
+            )
+            ON CONFLICT ON CONSTRAINT uq_api_usage_daily DO UPDATE SET
+                request_count    = public.api_usage_daily.request_count + 1,
+                cache_hits       = public.api_usage_daily.cache_hits + EXCLUDED.cache_hits,
+                total_latency_ms = (
+                    public.api_usage_daily.total_latency_ms + EXCLUDED.total_latency_ms
+                ),
+                error_count      = public.api_usage_daily.error_count + EXCLUDED.error_count,
+                updated_at       = now()
+            """
+        )
+        try:
+            async with self._session_factory() as session:
+                await session.execute(
+                    stmt,
+                    {
+                        "actor_type": safe_actor,
+                        "api_key_id": int(api_key_id) if api_key_id is not None else None,
+                        "endpoint": safe_endpoint,
+                        "status_class": status_class,
+                        "cache_hits": hit_inc,
+                        "latency_ms": safe_latency,
+                        "error_count": is_error,
+                    },
+                )
+                await session.commit()
+        except SQLAlchemyError as exc:
+            logger.warning(
+                "No se pudo registrar métrica diaria de uso (%s).",
+                type(exc).__name__,
+            )
+
+    async def get_summary(self, days: int = 7) -> dict[str, Any]:
+        """Devuelve uso agregado de los últimos N días por total, endpoint, cliente y día."""
+        window = max(1, min(90, int(days)))
+        params = {"days_offset": window - 1}
+
+        sql_totals = text(
+            """
+            SELECT COALESCE(SUM(request_count), 0) AS requests,
+                   COALESCE(SUM(cache_hits), 0) AS cache_hits,
+                   COALESCE(SUM(error_count), 0) AS errors,
+                   COALESCE(SUM(total_latency_ms), 0) AS total_latency_ms
+            FROM public.api_usage_daily
+            WHERE usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
+            """
+        )
+        sql_by_endpoint = text(
+            """
+            SELECT endpoint,
+                   SUM(request_count) AS requests,
+                   SUM(cache_hits) AS cache_hits,
+                   SUM(error_count) AS errors,
+                   SUM(total_latency_ms) AS total_latency_ms
+            FROM public.api_usage_daily
+            WHERE usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
+            GROUP BY endpoint
+            ORDER BY requests DESC, endpoint ASC
+            """
+        )
+        sql_by_client = text(
+            """
+            SELECT u.actor_type,
+                   u.api_key_id,
+                   k.key_prefix,
+                   k.client_label,
+                   k.client_channel,
+                   k.plan,
+                   SUM(u.request_count) AS requests,
+                   SUM(u.cache_hits) AS cache_hits,
+                   SUM(u.error_count) AS errors,
+                   SUM(u.total_latency_ms) AS total_latency_ms
+            FROM public.api_usage_daily u
+            LEFT JOIN public.api_keys k ON k.id = u.api_key_id
+            WHERE u.usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
+            GROUP BY u.actor_type, u.api_key_id, k.key_prefix,
+                     k.client_label, k.client_channel, k.plan
+            ORDER BY requests DESC, u.actor_type ASC
+            """
+        )
+        sql_by_day = text(
+            """
+            SELECT usage_date::text AS date,
+                   SUM(request_count) AS requests,
+                   SUM(cache_hits) AS cache_hits,
+                   SUM(error_count) AS errors
+            FROM public.api_usage_daily
+            WHERE usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
+            GROUP BY usage_date
+            ORDER BY usage_date DESC
+            """
+        )
+
+        try:
+            async with self._session_factory() as session:
+                tot = (await session.execute(sql_totals, params)).mappings().one()
+                ep_rows = (await session.execute(sql_by_endpoint, params)).mappings().all()
+                cl_rows = (await session.execute(sql_by_client, params)).mappings().all()
+                day_rows = (await session.execute(sql_by_day, params)).mappings().all()
+        except SQLAlchemyError as exc:
+            logger.error("Error DB al consultar resumen de uso: %s", type(exc).__name__)
+            raise DatabaseUnavailableError() from exc
+
+        total_reqs = int(tot["requests"] or 0)
+        total_hits = int(tot["cache_hits"] or 0)
+        total_errs = int(tot["errors"] or 0)
+        total_lat = int(tot["total_latency_ms"] or 0)
+
+        return {
+            "window_days": window,
+            "totals": {
+                "requests": total_reqs,
+                "cache_hits": total_hits,
+                "cache_hit_rate": round(total_hits / total_reqs, 4) if total_reqs else 0.0,
+                "errors": total_errs,
+                "avg_latency_ms": round(total_lat / total_reqs, 2) if total_reqs else 0.0,
+            },
+            "by_endpoint": [
+                {
+                    "endpoint": r["endpoint"],
+                    "requests": int(r["requests"]),
+                    "cache_hits": int(r["cache_hits"]),
+                    "errors": int(r["errors"]),
+                    "avg_latency_ms": (
+                        round(int(r["total_latency_ms"]) / int(r["requests"]), 2)
+                        if int(r["requests"])
+                        else 0.0
+                    ),
+                }
+                for r in ep_rows
+            ],
+            "by_client": [
+                {
+                    "actor_type": r["actor_type"],
+                    "api_key_id": int(r["api_key_id"]) if r["api_key_id"] is not None else None,
+                    "key_prefix": r["key_prefix"],
+                    "client_label": r["client_label"],
+                    "client_channel": r["client_channel"],
+                    "plan": r["plan"],
+                    "requests": int(r["requests"]),
+                    "cache_hits": int(r["cache_hits"]),
+                    "errors": int(r["errors"]),
+                    "avg_latency_ms": (
+                        round(int(r["total_latency_ms"]) / int(r["requests"]), 2)
+                        if int(r["requests"])
+                        else 0.0
+                    ),
+                }
+                for r in cl_rows
+            ],
+            "by_day": [
+                {
+                    "date": r["date"],
+                    "requests": int(r["requests"]),
+                    "cache_hits": int(r["cache_hits"]),
+                    "errors": int(r["errors"]),
+                }
+                for r in day_rows
+            ],
+        }

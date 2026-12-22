@@ -40,7 +40,7 @@ class BillingRepository:
               AND is_active = true
               AND expires_at > now()
               AND requests_used < monthly_quota
-            RETURNING plan, monthly_quota, requests_used, expires_at
+            RETURNING id, plan, monthly_quota, requests_used, expires_at
             """
         )
         try:
@@ -52,6 +52,7 @@ class BillingRepository:
                     await session.commit()
                     return {
                         "status": "valid",
+                        "api_key_id": int(updated["id"]),
                         "plan": updated["plan"],
                         "monthly_quota": int(updated["monthly_quota"]),
                         "requests_used": int(updated["requests_used"]),
@@ -83,8 +84,9 @@ class BillingRepository:
         """Consulta el estado actual de una llave API sin consumir cuota."""
         sql = text(
             """
-            SELECT key_prefix, plan, monthly_quota, requests_used,
-                   is_active, created_at, expires_at, last_used_at
+            SELECT id, key_prefix, plan, monthly_quota, requests_used,
+                   is_active, client_label, client_channel,
+                   created_at, expires_at, last_used_at
             FROM public.api_keys
             WHERE key_hash = CAST(:key_hash AS text)
             """
@@ -97,12 +99,15 @@ class BillingRepository:
                 quota = int(row["monthly_quota"])
                 used = int(row["requests_used"])
                 return {
+                    "api_key_id": int(row["id"]),
                     "key_prefix": row["key_prefix"],
                     "plan": row["plan"],
                     "monthly_quota": quota,
                     "requests_used": used,
                     "requests_remaining": max(0, quota - used),
                     "is_active": bool(row["is_active"]),
+                    "client_label": row.get("client_label"),
+                    "client_channel": row.get("client_channel") or "usdt_selfserve",
                     "created_at": row["created_at"].isoformat(),
                     "expires_at": row["expires_at"].isoformat(),
                     "last_used_at": (
@@ -111,6 +116,251 @@ class BillingRepository:
                 }
         except SQLAlchemyError as exc:
             logger.error("Error DB al consultar api_key: %s", type(exc).__name__)
+            raise DatabaseUnavailableError() from exc
+
+    async def consume_api_key_quota_by_id(self, api_key_id: int) -> dict[str, Any]:
+        """Valida vigencia/cuota por ID (cookie HttpOnly) y descuenta 1 petición atómicamente."""
+        sql_check = text(
+            """
+            SELECT plan, monthly_quota, requests_used, is_active, expires_at
+            FROM public.api_keys
+            WHERE id = CAST(:api_key_id AS bigint)
+            """
+        )
+        sql_consume = text(
+            """
+            UPDATE public.api_keys
+            SET requests_used = requests_used + 1,
+                last_used_at = now()
+            WHERE id = CAST(:api_key_id AS bigint)
+              AND is_active = true
+              AND expires_at > now()
+              AND requests_used < monthly_quota
+            RETURNING id, plan, monthly_quota, requests_used, expires_at,
+                      client_label, client_channel
+            """
+        )
+        try:
+            async with self._session_factory() as session:
+                updated = (
+                    await session.execute(sql_consume, {"api_key_id": int(api_key_id)})
+                ).mappings().first()
+                if updated is not None:
+                    await session.commit()
+                    return {
+                        "status": "valid",
+                        "api_key_id": int(updated["id"]),
+                        "plan": updated["plan"],
+                        "monthly_quota": int(updated["monthly_quota"]),
+                        "requests_used": int(updated["requests_used"]),
+                        "expires_at": updated["expires_at"].isoformat(),
+                        "client_label": updated.get("client_label"),
+                        "client_channel": updated.get("client_channel") or "usdt_selfserve",
+                    }
+
+                row = (
+                    await session.execute(sql_check, {"api_key_id": int(api_key_id)})
+                ).mappings().first()
+                if row is None:
+                    return {"status": "not_found"}
+                if not row["is_active"]:
+                    return {"status": "inactive"}
+                expires_at: datetime = row["expires_at"]
+                if expires_at.timestamp() <= datetime.now(expires_at.tzinfo).timestamp():
+                    return {"status": "expired", "expires_at": expires_at.isoformat()}
+                return {
+                    "status": "quota_exceeded",
+                    "plan": row["plan"],
+                    "monthly_quota": int(row["monthly_quota"]),
+                    "requests_used": int(row["requests_used"]),
+                    "expires_at": expires_at.isoformat(),
+                }
+        except SQLAlchemyError as exc:
+            logger.error("Error DB al consumir cuota por id: %s", type(exc).__name__)
+            raise DatabaseUnavailableError() from exc
+
+    async def get_api_key_by_id(self, api_key_id: int) -> dict[str, Any] | None:
+        """Consulta el estado actual de una llave API por ID sin consumir cuota."""
+        sql = text(
+            """
+            SELECT id, key_prefix, plan, monthly_quota, requests_used,
+                   is_active, client_label, client_channel,
+                   created_at, expires_at, last_used_at
+            FROM public.api_keys
+            WHERE id = CAST(:api_key_id AS bigint)
+            """
+        )
+        try:
+            async with self._session_factory() as session:
+                row = (
+                    await session.execute(sql, {"api_key_id": int(api_key_id)})
+                ).mappings().first()
+                if row is None:
+                    return None
+                quota = int(row["monthly_quota"])
+                used = int(row["requests_used"])
+                return {
+                    "api_key_id": int(row["id"]),
+                    "key_prefix": row["key_prefix"],
+                    "plan": row["plan"],
+                    "monthly_quota": quota,
+                    "requests_used": used,
+                    "requests_remaining": max(0, quota - used),
+                    "is_active": bool(row["is_active"]),
+                    "client_label": row.get("client_label"),
+                    "client_channel": row.get("client_channel") or "usdt_selfserve",
+                    "created_at": row["created_at"].isoformat(),
+                    "expires_at": row["expires_at"].isoformat(),
+                    "last_used_at": (
+                        row["last_used_at"].isoformat() if row["last_used_at"] else None
+                    ),
+                }
+        except SQLAlchemyError as exc:
+            logger.error("Error DB al consultar api_key por id: %s", type(exc).__name__)
+            raise DatabaseUnavailableError() from exc
+
+    async def create_colleague_api_key(
+        self,
+        *,
+        key_prefix: str,
+        key_hash: str,
+        client_label: str,
+        monthly_quota: int = 3000,
+        duration_days: int = 120,
+        client_channel: str = "cardioasist_colleague",
+        scopes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Emite una llave nominativa 'custom' para colegas CardioAsist."""
+        sql = text(
+            """
+            INSERT INTO public.api_keys (
+                key_prefix, key_hash, plan, monthly_quota,
+                client_label, client_channel, scopes, expires_at
+            )
+            VALUES (
+                CAST(:key_prefix AS text),
+                CAST(:key_hash AS text),
+                'custom',
+                CAST(:monthly_quota AS integer),
+                CAST(:client_label AS text),
+                CAST(:client_channel AS text),
+                CAST(:scopes AS jsonb),
+                now() + make_interval(days => :duration_days)
+            )
+            RETURNING id, key_prefix, plan, monthly_quota, client_label, client_channel, expires_at
+            """
+        )
+        try:
+            async with self._session_factory() as session:
+                row = (
+                    await session.execute(
+                        sql,
+                        {
+                            "key_prefix": key_prefix,
+                            "key_hash": key_hash,
+                            "monthly_quota": max(1, int(monthly_quota)),
+                            "client_label": client_label.strip()[:120],
+                            "client_channel": client_channel.strip()[:60],
+                            "scopes": json.dumps(scopes or ["clinical", "cima"]),
+                            "duration_days": max(1, int(duration_days)),
+                        },
+                    )
+                ).mappings().one()
+                await session.commit()
+                return {
+                    "api_key_id": int(row["id"]),
+                    "key_prefix": row["key_prefix"],
+                    "plan": row["plan"],
+                    "monthly_quota": int(row["monthly_quota"]),
+                    "client_label": row["client_label"],
+                    "client_channel": row["client_channel"],
+                    "expires_at": row["expires_at"].isoformat(),
+                }
+        except SQLAlchemyError as exc:
+            logger.error("Error DB al emitir llave de colega: %s", type(exc).__name__)
+            raise DatabaseUnavailableError() from exc
+
+    async def list_api_keys(self, channel: str | None = None) -> list[dict[str, Any]]:
+        """Lista metadatos seguros de llaves API (jamás incluye hashes completos)."""
+        if channel:
+            sql = text(
+                """
+                SELECT id, key_prefix, plan, monthly_quota, requests_used, is_active,
+                       client_label, client_channel, created_at, expires_at, last_used_at
+                FROM public.api_keys
+                WHERE client_channel = CAST(:channel AS text)
+                ORDER BY created_at DESC
+                """
+            )
+            params: dict[str, Any] = {"channel": channel}
+        else:
+            sql = text(
+                """
+                SELECT id, key_prefix, plan, monthly_quota, requests_used, is_active,
+                       client_label, client_channel, created_at, expires_at, last_used_at
+                FROM public.api_keys
+                ORDER BY created_at DESC
+                """
+            )
+            params = {}
+        try:
+            async with self._session_factory() as session:
+                rows = (await session.execute(sql, params)).mappings().all()
+                return [
+                    {
+                        "api_key_id": int(r["id"]),
+                        "key_prefix": r["key_prefix"],
+                        "plan": r["plan"],
+                        "monthly_quota": int(r["monthly_quota"]),
+                        "requests_used": int(r["requests_used"]),
+                        "is_active": bool(r["is_active"]),
+                        "client_label": r["client_label"],
+                        "client_channel": r["client_channel"],
+                        "expires_at": r["expires_at"].isoformat(),
+                        "last_used_at": (
+                            r["last_used_at"].isoformat() if r["last_used_at"] else None
+                        ),
+                    }
+                    for r in rows
+                ]
+        except SQLAlchemyError as exc:
+            logger.error("Error DB al listar api_keys: %s", type(exc).__name__)
+            raise DatabaseUnavailableError() from exc
+
+    async def revoke_api_key(
+        self,
+        *,
+        key_prefix: str | None = None,
+        api_key_id: int | None = None,
+    ) -> int:
+        """Desactiva inmediatamente una llave API por prefijo o ID."""
+        if api_key_id is not None:
+            sql = text(
+                "UPDATE public.api_keys SET is_active = false WHERE id = CAST(:id AS bigint)"
+            )
+            params: dict[str, Any] = {"id": int(api_key_id)}
+        elif key_prefix:
+            sql = text(
+                """
+                UPDATE public.api_keys
+                SET is_active = false
+                WHERE key_prefix = CAST(:prefix AS text)
+                """
+            )
+            params = {"prefix": key_prefix.strip()}
+        else:
+            raise AppError(
+                code="INVALID_PARAMETER",
+                message="Indica key_prefix o api_key_id para revocar.",
+                status_code=400,
+            )
+        try:
+            async with self._session_factory() as session:
+                result = await session.execute(sql, params)
+                await session.commit()
+                return int(result.rowcount or 0)
+        except SQLAlchemyError as exc:
+            logger.error("Error DB al revocar api_key: %s", type(exc).__name__)
             raise DatabaseUnavailableError() from exc
 
     async def tx_hash_exists(self, tx_hash: str) -> bool:

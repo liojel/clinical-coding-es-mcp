@@ -12,6 +12,7 @@ COPY pyproject.toml README.md ./
 COPY app ./app
 COPY etl ./etl
 COPY db ./db
+COPY scripts ./scripts
 
 RUN pip install --upgrade pip && pip install . \
     && chown -R appuser:appuser /srv/app
