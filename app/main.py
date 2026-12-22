@@ -13,12 +13,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
+from app.api.billing import router as billing_router
 from app.api.v1 import router as v1_router
 from app.clients.who_icd11 import WhoIcd11Client
 from app.config import Settings, get_settings
 from app.db import DatabaseManager
 from app.exceptions import AppError
 from app.mcp_server.server import build_mcp_server
+from app.repositories.billing_repo import BillingRepository
 from app.repositories.cie10_repo import Cie10Repository
 from app.repositories.icd11_cache_repo import Icd11CacheRepository
 from app.repositories.loinc_repo import LoincRepository
@@ -31,6 +33,14 @@ from app.security import (
     sanitize_output_data,
 )
 from app.services.coding_service import CodingService
+from app.services.crypto_billing import hash_api_key
+from app.services.x402_service import (
+    build_payment_required_payload,
+    get_x402_price_atomic,
+    verify_and_settle,
+)
+
+PUBLIC_V1_PATHS = frozenset({"/v1/billing/plans", "/v1/billing/verify-usdt", "/v1/billing/me"})
 
 logger = logging.getLogger("clinical_coding_es")
 
@@ -54,22 +64,39 @@ def _error_response(
     return JSONResponse(status_code=status_code, content=body.model_dump())
 
 
+def _extract_client_api_key(request: Request) -> str:
+    x_api_key = request.headers.get("x-api-key")
+    if x_api_key and x_api_key.strip():
+        return x_api_key.strip()
+    auth = request.headers.get("authorization")
+    if auth:
+        parts = auth.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            return parts[1].strip()
+    return ""
+
+
 def create_app(
     *,
     settings: Settings | None = None,
     coding_service: CodingService | None = None,
     defense_guard: ActiveDefenseGuard | None = None,
+    billing_repo: Any | None = None,
+    billing_http_client: Any | None = None,
 ) -> FastAPI:
-    """Construye la aplicación FastAPI montando REST /v1, MCP /mcp y Active Defense."""
+    """Construye la aplicación FastAPI montando REST /v1, /pricing, MCP /mcp y Active Defense."""
     cfg = settings or get_settings()
     logging.basicConfig(level=getattr(logging, cfg.log_level.upper(), logging.INFO))
 
     db_manager: DatabaseManager | None = None
     who_client: WhoIcd11Client | None = None
+    resolved_billing_repo = billing_repo
 
     if coding_service is None:
         db_manager = DatabaseManager(cfg.database_url)
         cache_repo = Icd11CacheRepository(db_manager.session_factory)
+        if resolved_billing_repo is None:
+            resolved_billing_repo = BillingRepository(db_manager.session_factory)
         who_client = WhoIcd11Client(
             base_url=cfg.who_icd11_base_url,
             release=cfg.who_icd11_release,
@@ -183,6 +210,8 @@ def create_app(
     app.state.db_manager = db_manager
     app.state.mcp_server = mcp_server
     app.state.defense_guard = guard
+    app.state.billing_repo = resolved_billing_repo
+    app.state.billing_http_client = billing_http_client
 
     if cfg.parsed_cors_origins:
         app.add_middleware(
@@ -190,7 +219,15 @@ def create_app(
             allow_origins=cfg.parsed_cors_origins,
             allow_credentials=False,
             allow_methods=["GET", "POST", "OPTIONS"],
-            allow_headers=["Content-Type", "X-API-Key", "X-RapidAPI-Proxy-Secret"],
+            allow_headers=[
+                "Content-Type",
+                "X-API-Key",
+                "Authorization",
+                "X-RapidAPI-Proxy-Secret",
+                "PAYMENT-SIGNATURE",
+                "X-PAYMENT",
+            ],
+            expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"],
         )
 
     @app.middleware("http")
@@ -241,27 +278,124 @@ def create_app(
                     notice=cfg.notice,
                 )
 
-        if (
-            path.startswith("/mcp")
-            and request.method != "OPTIONS"
-            and not is_authorized_request(
+        needs_auth = (
+            request.method != "OPTIONS"
+            and (
+                path.startswith("/mcp")
+                or (path.startswith("/v1") and path not in PUBLIC_V1_PATHS)
+            )
+        )
+        x402_response_header: str | None = None
+        if needs_auth:
+            auth_enforced = bool(
+                cfg.api_key.strip()
+                or cfg.rapidapi_proxy_secret.strip()
+                or (cfg.x402_enabled and cfg.x402_pay_to_wallet.strip())
+            )
+            if not auth_enforced:
+                request.state.auth_verified = True
+            elif is_authorized_request(
                 expected_api_key=cfg.api_key,
                 expected_rapidapi_secret=cfg.rapidapi_proxy_secret,
                 x_api_key=request.headers.get("x-api-key"),
                 authorization=request.headers.get("authorization"),
                 x_rapidapi_proxy_secret=request.headers.get("x-rapidapi-proxy-secret"),
-            )
-        ):
-            return _error_response(
-                status_code=401,
-                code="UNAUTHORIZED",
-                message=(
-                    "Se requiere una cabecera 'X-API-Key' o 'Authorization: Bearer' válida."
-                ),
-                notice=cfg.notice,
-            )
+            ) and (cfg.api_key.strip() or cfg.rapidapi_proxy_secret.strip()):
+                request.state.auth_verified = True
+            else:
+                client_token = _extract_client_api_key(request)
+                repo = app.state.billing_repo
+                if client_token and repo is not None:
+                    consume = await repo.consume_api_key_quota(hash_api_key(client_token))
+                    status_key = consume.get("status")
+                    if status_key == "valid":
+                        request.state.auth_verified = True
+                    elif status_key == "quota_exceeded":
+                        return _error_response(
+                            status_code=429,
+                            code="QUOTA_EXCEEDED",
+                            message=(
+                                "Cuota mensual de API Key agotada. "
+                                f"Renueva sin PayPal en {cfg.public_base_url}/pricing."
+                            ),
+                            details={"pricing_url": f"{cfg.public_base_url}/pricing"},
+                            notice=cfg.notice,
+                        )
+                    elif status_key == "expired":
+                        return _error_response(
+                            status_code=401,
+                            code="KEY_EXPIRED",
+                            message=(
+                                "API Key expirada. "
+                                f"Renueva sin PayPal en {cfg.public_base_url}/pricing."
+                            ),
+                            details={"pricing_url": f"{cfg.public_base_url}/pricing"},
+                            notice=cfg.notice,
+                        )
 
-        return await call_next(request)
+                if not getattr(request.state, "auth_verified", False):
+                    if cfg.x402_enabled and cfg.x402_pay_to_wallet.strip():
+                        resource_url = f"{cfg.public_base_url.rstrip('/')}{path}"
+                        body_402, requirement, header_b64 = build_payment_required_payload(
+                            resource_url=resource_url,
+                            path=path,
+                            settings=cfg,
+                        )
+                        payment_sig = (
+                            request.headers.get("payment-signature")
+                            or request.headers.get("x-payment")
+                            or ""
+                        ).strip()
+                        if not payment_sig:
+                            return JSONResponse(
+                                status_code=402,
+                                content=body_402,
+                                headers={"PAYMENT-REQUIRED": header_b64},
+                            )
+                        settled = await verify_and_settle(
+                            payment_header_b64=payment_sig,
+                            payment_requirements=requirement,
+                            facilitator_url=cfg.x402_facilitator_url,
+                            http_client=app.state.billing_http_client,
+                        )
+                        if not settled.get("ok"):
+                            body_402["error"] = sanitize_output_data(
+                                str(settled.get("reason") or "Pago x402 inválido.")
+                            )
+                            return JSONResponse(
+                                status_code=402,
+                                content=body_402,
+                                headers={"PAYMENT-REQUIRED": header_b64},
+                            )
+                        request.state.auth_verified = True
+                        x402_response_header = str(settled["payment_response_header"])
+                        if repo is not None and settled.get("tx_hash"):
+                            amount_usd = round(get_x402_price_atomic(path) / 1_000_000, 6)
+                            asyncio.create_task(
+                                repo.record_x402_order(
+                                    tx_hash=str(settled["tx_hash"]),
+                                    plan="x402-pay-per-call",
+                                    amount_usd=amount_usd,
+                                    payer_wallet=str(settled.get("payer") or "") or None,
+                                    recipient_wallet=cfg.x402_pay_to_wallet.strip().lower(),
+                                    raw_metadata={"path": path},
+                                )
+                            )
+                    else:
+                        return _error_response(
+                            status_code=401,
+                            code="UNAUTHORIZED",
+                            message=(
+                                "Se requiere una cabecera 'X-API-Key' o "
+                                "'Authorization: Bearer' válida."
+                            ),
+                            notice=cfg.notice,
+                        )
+
+        response = await call_next(request)
+        if x402_response_header:
+            response.headers["PAYMENT-RESPONSE"] = x402_response_header
+        return response
 
     @app.exception_handler(AppError)
     async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
@@ -302,9 +436,12 @@ def create_app(
                 "health": "/health",
                 "docs": "/docs",
                 "openapi": "/openapi.json",
+                "pricing": "/pricing",
+                "billing_plans": "/v1/billing/plans",
                 "rest_v1": "/v1",
                 "mcp_streamable_http": "/mcp",
             },
+            "x402_enabled": bool(cfg.x402_enabled and cfg.x402_pay_to_wallet.strip()),
             "notice": cfg.notice,
         }
 
@@ -323,6 +460,7 @@ def create_app(
             "notice": cfg.notice,
         }
 
+    app.include_router(billing_router)
     app.include_router(v1_router)
     app.mount("/mcp", mcp_app)
     return app

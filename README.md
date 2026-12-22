@@ -141,7 +141,8 @@ El endpoint acepta `Authorization: Bearer <API_KEY>` o `X-API-Key: <API_KEY>`:
 
 ## Empaquetado comercial y directorios
 
-- **RapidAPI:** esquema exportado y guía de configuración en `deploy/rapidapi/` (`openapi.json` y `RAPIDAPI_SETUP.md`).
+- **Autoservicio 100% sin PayPal (`/pricing`):** planes mensuales (`Pro $15`, `Ultra $49`, `Mega $149`) en **USDT (BSC BEP-20)** con verificación on-chain automática y emisión instantánea de `X-API-Key` (`POST /v1/billing/verify-usdt`), botón opcional **DePay Web3** y soporte de micropagos nativos **`x402` v2 (USDC en red Base `eip155:8453`, `$0.005–$0.008`/llamada)**.
+- **RapidAPI:** esquema exportado y guía en `deploy/rapidapi/` (`openapi.json` y `RAPIDAPI_SETUP.md`).
 - **Apify Store (Standby MCP + Pay-Per-Event):** Actor proxy ligero en `deploy/apify/`.
 - **Directorios MCP:** manifiestos `smithery.yaml`, `glama.json` y ficha de publicación en `deploy/mcp-directories/LISTING_SMITHERY_GLAMA.md`.
 

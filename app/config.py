@@ -64,6 +64,22 @@ class Settings(BaseSettings):
     api_key: str = ""
     rapidapi_proxy_secret: str = ""
 
+    # Monetización soberana 100% sin PayPal (USDT BEP-20 + DePay + x402 USDC Base)
+    public_base_url: str = "https://salud.komodohosting.cloud"
+    pay_usdt_bsc_wallet: str = ""
+    pay_usdt_bsc_contract: str = "0x55d398326f99059fF775485246999027B3197955"
+    pay_bsc_rpc_urls: str = (
+        "https://bsc-dataseed.binance.org,"
+        "https://bsc.publicnode.com,"
+        "https://bsc-dataseed1.defibit.io"
+    )
+    depay_integration_id: str = ""
+    x402_enabled: bool = False
+    x402_pay_to_wallet: str = ""
+    x402_facilitator_url: str = "https://facilitator.payai.network"
+    x402_network: str = "eip155:8453"
+    x402_usdc_asset: str = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+
     notice: str = DEFAULT_NOTICE
 
     @property
@@ -81,6 +97,14 @@ class Settings(BaseSettings):
             item.strip().rstrip("/")
             for item in self.cors_allowed_origins.split(",")
             if item.strip() and item.strip() != "*"
+        ]
+
+    @property
+    def parsed_bsc_rpc_urls(self) -> list[str]:
+        return [
+            item.strip()
+            for item in self.pay_bsc_rpc_urls.split(",")
+            if item.strip()
         ]
 
 

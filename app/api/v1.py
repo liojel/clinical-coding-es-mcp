@@ -41,6 +41,8 @@ def verify_optional_auth(
     Si ninguna variable está configurada en `.env`, se permite acceso libre (entorno local).
     """
     settings: Settings = request.app.state.settings
+    if getattr(request.state, "auth_verified", False):
+        return
     if not is_authorized_request(
         expected_api_key=settings.api_key,
         expected_rapidapi_secret=settings.rapidapi_proxy_secret,
