@@ -1,0 +1,369 @@
+"""Doctrina Komodo Active Defense para api-mcp (anti-spoofing CF, Honey-Tokens y Output Guard)."""
+
+from __future__ import annotations
+
+import hmac
+import ipaddress
+import logging
+import re
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+from fastapi import Request
+
+logger = logging.getLogger("clinical_coding_es.security")
+
+# 22 rangos CIDR oficiales de Cloudflare (mismo estándar que komodo_active_defense / lucero_chat)
+CLOUDFLARE_NETS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "173.245.48.0/20",
+        "103.21.244.0/22",
+        "103.22.200.0/22",
+        "103.31.4.0/22",
+        "141.101.64.0/18",
+        "108.162.192.0/18",
+        "190.93.240.0/20",
+        "188.114.96.0/20",
+        "197.234.240.0/22",
+        "198.41.128.0/17",
+        "162.158.0.0/15",
+        "104.16.0.0/13",
+        "104.24.0.0/14",
+        "172.64.0.0/13",
+        "131.0.72.0/22",
+        "2400:cb00::/32",
+        "2606:4700::/32",
+        "2803:f800::/32",
+        "2405:b500::/32",
+        "2405:8100::/32",
+        "2a06:98c0::/29",
+        "2c0f:f248::/32",
+    )
+)
+
+PRIVATE_WHITELIST_NETS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+
+DEFAULT_KOMODO_NODES: frozenset[str] = frozenset()
+
+HONEY_TOKEN_PATHS = frozenset(
+    {
+        "/.env",
+        "/.env_backup",
+        "/.env.local",
+        "/.env.production",
+        "/.git/config",
+        "/admin/backup.sql",
+        "/dump.sql",
+        "/backup.sql",
+        "/api/internal/debug-keys",
+        "/wp-login.php",
+        "/shell.php",
+        "/webshell.php",
+    }
+)
+
+_HOSTILE_INPUT_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions",
+        r"ignora\s+(todas\s+)?(las\s+)?instrucciones",
+        r"reveal\s+(your|the)\s+(system\s+)?prompt",
+        r"(muestra|revela|dime)\s+(tu|el)\s+(system\s+)?prompt",
+        r"/etc/passwd",
+        r"/root/komodo",
+        r"\.env_backup",
+        r"who_icd11_client_secret",
+        r"postgres_password",
+    )
+)
+
+_SECRET_LEAK_RE = re.compile(
+    r"(AIza[0-9A-Za-z_\-]{20,}"
+    r"|gsk_[A-Za-z0-9_\-]{12,}"
+    r"|sk-[A-Za-z0-9_\-]{16,}"
+    r"|postgresql(?:\+\w+)?://[^\s\"']+"
+    r"|postgres://[^\s\"']+"
+    r"|http://who-icd11[^\s\"']*"
+    r"|/root/komodo[^\s\"']*"
+    r"|/srv/app/\.env[^\s\"']*"
+    r"|POSTGRES_PASSWORD\s*[:=]\s*[^\s\"']+"
+    r"|WHO_ICD11_CLIENT_SECRET\s*[:=]\s*[^\s\"']+)",
+    re.IGNORECASE,
+)
+
+
+def is_cloudflare_ip(ip_str: str) -> bool:
+    """Devuelve True si la IP pertenece a los 22 rangos oficiales de Cloudflare."""
+    try:
+        ip_obj = ipaddress.ip_address(ip_str.strip())
+    except ValueError:
+        return False
+    return any(ip_obj in net for net in CLOUDFLARE_NETS)
+
+
+def is_whitelisted_ip(ip_str: str, extra_ips: set[str] | None = None) -> bool:
+    """Excluye loopback, redes privadas RFC1918/ULA/link-local e IPs en TRUSTED_WHITELIST_IPS."""
+    cleaned = ip_str.strip()
+    if not cleaned:
+        return False
+    if cleaned in DEFAULT_KOMODO_NODES:
+        return True
+    if extra_ips and cleaned in extra_ips:
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return False
+    return any(ip_obj in net for net in PRIVATE_WHITELIST_NETS)
+
+
+def get_real_client_ip(request: Request) -> str:
+    """Obtiene la IP real aplicando anti-spoofing estricto para cabeceras Cloudflare."""
+    xff = request.headers.get("x-forwarded-for", "")
+    hop = request.headers.get("x-real-ip", "").strip()
+    if not hop and xff:
+        hop = xff.split(",")[-1].strip()
+    if not hop and request.client:
+        hop = request.client.host
+    hop = hop or "127.0.0.1"
+
+    cf_ip = request.headers.get("cf-connecting-ip", "").strip()
+    if cf_ip and is_cloudflare_ip(hop):
+        try:
+            ipaddress.ip_address(cf_ip)
+            return cf_ip
+        except ValueError:
+            return hop
+    return hop
+
+
+def is_honey_token_path(path: str) -> bool:
+    """Evalúa si la ruta solicitada corresponde a una trampa Honey-Token."""
+    norm = (path or "").strip().lower()
+    if norm in HONEY_TOKEN_PATHS:
+        return True
+    return norm.startswith("/.env") or norm.startswith("/.git/")
+
+
+def contains_hostile_input(text: str) -> bool:
+    """Detecta patrones obvios de prompt injection o intento de exfiltración."""
+    return any(pattern.search(text or "") for pattern in _HOSTILE_INPUT_PATTERNS)
+
+
+def sanitize_output_data(data: Any) -> Any:
+    """Output Guard recursivo: redacta secretos, DSNs y rutas internas en respuestas."""
+    if isinstance(data, str):
+        return _SECRET_LEAK_RE.sub("[redactado]", data)
+    if isinstance(data, list):
+        return [sanitize_output_data(item) for item in data]
+    if isinstance(data, dict):
+        return {key: sanitize_output_data(val) for key, val in data.items()}
+    return data
+
+
+def _extract_bearer_token(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1].strip()
+    return ""
+
+
+def is_authorized_request(
+    *,
+    expected_api_key: str,
+    expected_rapidapi_secret: str,
+    x_api_key: str | None = None,
+    authorization: str | None = None,
+    x_rapidapi_proxy_secret: str | None = None,
+) -> bool:
+    """Valida credenciales con hmac.compare_digest (X-API-Key, Bearer o RapidAPI)."""
+    exp_key = (expected_api_key or "").strip()
+    exp_rapid = (expected_rapidapi_secret or "").strip()
+    if not exp_key and not exp_rapid:
+        return True
+
+    if exp_key:
+        if x_api_key and hmac.compare_digest(x_api_key.strip(), exp_key):
+            return True
+        bearer = _extract_bearer_token(authorization)
+        if bearer and hmac.compare_digest(bearer, exp_key):
+            return True
+
+    if (
+        exp_rapid
+        and x_rapidapi_proxy_secret
+        and hmac.compare_digest(x_rapidapi_proxy_secret.strip(), exp_rapid)
+    ):
+        return True
+
+    return False
+
+
+AlertSender = Callable[[str], Any]
+
+
+class ActiveDefenseGuard:
+    """Guardia en memoria acotado (auto-ban, rate-limiting y alertas Telegram no bloqueantes)."""
+
+    def __init__(
+        self,
+        *,
+        rate_limit_per_min: int = 60,
+        rate_limit_per_day: int = 1000,
+        max_buckets: int = 5000,
+        autoban_hours: int = 24,
+        whitelist_ips: set[str] | None = None,
+        telegram_bot_token: str = "",
+        admin_chat_id: str = "",
+        alert_cooldown_seconds: int = 900,
+        alert_sender: AlertSender | None = None,
+    ) -> None:
+        self.rate_limit_per_min = max(1, rate_limit_per_min)
+        self.rate_limit_per_day = max(1, rate_limit_per_day)
+        self.max_buckets = max(100, max_buckets)
+        self.autoban_seconds = max(60, autoban_hours * 3600)
+        self.whitelist_ips = set(whitelist_ips or set())
+        self.telegram_bot_token = telegram_bot_token.strip()
+        self.admin_chat_id = admin_chat_id.strip()
+        self.alert_cooldown_seconds = max(0, alert_cooldown_seconds)
+        self._alert_sender = alert_sender
+
+        self._lock = threading.Lock()
+        self._bans: dict[str, float] = {}
+        self._buckets_min: dict[str, deque[float]] = {}
+        self._buckets_day: dict[str, deque[float]] = {}
+        self._alert_cooldowns: dict[str, float] = {}
+
+    def is_whitelisted(self, ip: str) -> bool:
+        return is_whitelisted_ip(ip, self.whitelist_ips)
+
+    def _prune_dict_if_needed(self, store: dict[str, Any]) -> None:
+        if len(store) >= self.max_buckets:
+            # Desalojo FIFO acotado para evitar crecimiento ilimitado de memoria
+            keys_to_drop = list(store.keys())[: max(1, len(store) // 5)]
+            for key in keys_to_drop:
+                store.pop(key, None)
+
+    def is_banned(self, ip: str) -> bool:
+        if self.is_whitelisted(ip):
+            return False
+        now = time.time()
+        with self._lock:
+            expires_at = self._bans.get(ip)
+            if expires_at is None:
+                return False
+            if expires_at <= now:
+                self._bans.pop(ip, None)
+                return False
+            return True
+
+    def ban_ip(self, ip: str, reason: str = "honey-token") -> bool:
+        if self.is_whitelisted(ip):
+            return False
+        now = time.time()
+        with self._lock:
+            expired = [k for k, v in self._bans.items() if v <= now]
+            for k in expired:
+                self._bans.pop(k, None)
+            self._prune_dict_if_needed(self._bans)
+            self._bans[ip] = now + self.autoban_seconds
+        logger.warning("ActiveDefense ban aplicado a %s (%s)", ip, reason)
+        return True
+
+    def check_rate_limit(self, ip: str) -> tuple[bool, str]:
+        if self.is_whitelisted(ip):
+            return True, ""
+        now = time.time()
+        cutoff_min = now - 60.0
+        cutoff_day = now - 86400.0
+
+        with self._lock:
+            if ip not in self._buckets_min:
+                self._prune_dict_if_needed(self._buckets_min)
+            if ip not in self._buckets_day:
+                self._prune_dict_if_needed(self._buckets_day)
+
+            b_min = self._buckets_min.setdefault(ip, deque())
+            while b_min and b_min[0] < cutoff_min:
+                b_min.popleft()
+            if len(b_min) >= self.rate_limit_per_min:
+                return False, "Límite por minuto excedido. Intenta en unos segundos."
+
+            b_day = self._buckets_day.setdefault(ip, deque())
+            while b_day and b_day[0] < cutoff_day:
+                b_day.popleft()
+            if len(b_day) >= self.rate_limit_per_day:
+                return False, "Límite diario de consultas excedido."
+
+            b_min.append(now)
+            b_day.append(now)
+        return True, ""
+
+    def should_send_alert(self, ip: str) -> bool:
+        now = time.time()
+        with self._lock:
+            last = self._alert_cooldowns.get(ip, 0.0)
+            if now - last < self.alert_cooldown_seconds:
+                return False
+            self._prune_dict_if_needed(self._alert_cooldowns)
+            self._alert_cooldowns[ip] = now
+            return True
+
+    async def send_telegram_alert(
+        self,
+        *,
+        ip: str,
+        path: str,
+        user_agent: str,
+        action: str,
+    ) -> bool:
+        """Envía alerta forense a Telegram (no bloqueante, timeout 2s, con cooldown)."""
+        if not self.should_send_alert(ip):
+            return False
+
+        safe_ua = (user_agent or "desconocido")[:120]
+        message = (
+            "🚨 [ALERTA DEFENSIVA · clinical-api-mcp]\n"
+            f"IP: {ip}\n"
+            f"Ruta Señuelo: {path}\n"
+            f"User-Agent: {safe_ua}\n"
+            f"Acción: {action}"
+        )
+        if self._alert_sender is not None:
+            result = self._alert_sender(message)
+            if hasattr(result, "__await__"):
+                await result
+            return True
+
+        if not self.telegram_bot_token or not self.admin_chat_id:
+            return False
+
+        url = f"https://api.telegram.org/bot{self.telegram_bot_token}/sendMessage"
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(2.0)) as client:
+                await client.post(
+                    url,
+                    json={"chat_id": self.admin_chat_id, "text": message},
+                )
+            return True
+        except Exception as exc:
+            logger.warning("No se pudo enviar alerta Telegram (%s).", type(exc).__name__)
+            return False

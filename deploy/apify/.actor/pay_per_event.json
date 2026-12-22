@@ -1,0 +1,29 @@
+{
+  "events": {
+    "validate-code": {
+      "eventTitle": "Validación de código clínico (CIE-10-ES / CIE-11 / LOINC)",
+      "eventDescription": "Cada llamada exitosa a validate_code o GET /v1/validate.",
+      "eventPriceUsd": 0.005
+    },
+    "search-cie10": {
+      "eventTitle": "Búsqueda en CIE-10-ES 2026 (DX/PCS)",
+      "eventDescription": "Cada búsqueda exitosa en search_cie10 o GET /v1/cie10/search.",
+      "eventPriceUsd": 0.006
+    },
+    "search-cie11": {
+      "eventTitle": "Búsqueda en CIE-11 OMS (2026-01)",
+      "eventDescription": "Cada búsqueda exitosa en search_cie11 o GET /v1/cie11/search.",
+      "eventPriceUsd": 0.008
+    },
+    "search-loinc-es": {
+      "eventTitle": "Búsqueda LOINC 2.83 en español (ES/AR/MX)",
+      "eventDescription": "Cada búsqueda exitosa en search_loinc_es o GET /v1/loinc/search.",
+      "eventPriceUsd": 0.006
+    },
+    "map-clinical-text": {
+      "eventTitle": "Mapeo de texto clínico libre a CIE-10-ES + CIE-11",
+      "eventDescription": "Cada mapeo exitoso en map_clinical_text o POST /v1/map.",
+      "eventPriceUsd": 0.008
+    }
+  }
+}

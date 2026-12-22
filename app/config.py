@@ -1,0 +1,90 @@
+"""Configuración tipada desde variables de entorno (sin secretos hardcodeados)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_NOTICE = (
+    "Datos oficiales de referencia para codificación clínica. "
+    "No constituyen diagnóstico ni consejo médico."
+)
+
+
+class Settings(BaseSettings):
+    """Parámetros de configuración de la aplicación (Opción B — Komodo-Hosting-V2)."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "API + MCP de Codificación Clínica en Español"
+    app_version: str = "0.2.0"
+    log_level: str = "INFO"
+
+    database_url: str = (
+        "postgresql+psycopg://clinical_user:changeme@komodo-db:5432/clinical_coding"
+    )
+
+    # WHO ICD-API (CIE-11 en español)
+    who_icd11_mode: Literal["remote", "local"] = "remote"
+    who_icd11_base_url: str = "https://id.who.int"
+    who_icd11_token_url: str = "https://icdaccessmanagement.who.int/connect/token"
+    who_icd11_client_id: str = ""
+    who_icd11_client_secret: str = ""
+    who_icd11_release: str = "2026-01"
+    who_icd11_timeout_seconds: float = 10.0
+    who_icd11_cache_ttl_hours: int = 168
+
+    # Seguridad MCP (anti DNS rebinding)
+    mcp_allowed_hosts: str = "salud.komodohosting.cloud,127.0.0.1:*,localhost:*"
+
+    # Active Defense Komodo
+    rate_limit_per_min: int = 60
+    rate_limit_per_day: int = 1000
+    rate_limit_max_buckets: int = 5000
+    autoban_hours: int = 24
+    trusted_whitelist_ips: str = ""
+    telegram_bot_token: str = ""
+    admin_chat_id: str = ""
+    cors_allowed_origins: str = ""
+
+    # Metadatos y fuentes oficiales
+    cie10_default_edition: str = "CIE-10-ES 6ª edición (Enero 2026)"
+    cie10_default_source: str = "Ministerio de Sanidad de España (eCIEmaps)"
+    loinc_default_version: str = "2.83"
+    loinc_default_source: str = "Regenstrief Institute — LOINC Linguistic Variant"
+    who_icd11_source: str = "Organización Mundial de la Salud — ICD-API v2 (CC BY-ND 3.0 IGO)"
+
+    # Autenticación opcional
+    api_key: str = ""
+    rapidapi_proxy_secret: str = ""
+
+    notice: str = DEFAULT_NOTICE
+
+    @property
+    def parsed_mcp_allowed_hosts(self) -> list[str]:
+        hosts = [item.strip() for item in self.mcp_allowed_hosts.split(",") if item.strip()]
+        return hosts or ["127.0.0.1:*", "localhost:*"]
+
+    @property
+    def parsed_whitelist_ips(self) -> set[str]:
+        return {item.strip() for item in self.trusted_whitelist_ips.split(",") if item.strip()}
+
+    @property
+    def parsed_cors_origins(self) -> list[str]:
+        return [
+            item.strip().rstrip("/")
+            for item in self.cors_allowed_origins.split(",")
+            if item.strip() and item.strip() != "*"
+        ]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Devuelve la instancia cacheada de configuración."""
+    return Settings()

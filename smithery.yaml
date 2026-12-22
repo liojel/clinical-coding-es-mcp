@@ -1,0 +1,20 @@
+# Manifiesto Smithery.ai para servidor MCP remoto (Streamable HTTP)
+startCommand:
+  type: "http"
+  configSchema:
+    type: "object"
+    required:
+      - "apiKey"
+    properties:
+      apiKey:
+        type: "string"
+        title: "API Key"
+        description: "Llave de acceso emitida para https://salud.komodohosting.cloud/mcp/"
+      serverUrl:
+        type: "string"
+        title: "Server URL"
+        default: "https://salud.komodohosting.cloud/mcp/"
+        description: "Endpoint Streamable HTTP del servidor MCP de codificación clínica."
+  exampleConfig:
+    apiKey: "kmd_clin_TU_LLAVE_AQUI"
+    serverUrl: "https://salud.komodohosting.cloud/mcp/"

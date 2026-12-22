@@ -1,0 +1,68 @@
+# Arquitectura Standalone de Referencia (para escalado futuro en VPS dedicado 4+ GB RAM)
+# Incluye WHO ICD-API local en español y PostgreSQL 16 con pgvector.
+# Ninguna base de datos ni servicio interno expone puertos hacia 0.0.0.0.
+services:
+  who-icd11:
+    image: whoicd/icd-api:latest
+    container_name: clinical-who-icd11
+    environment:
+      acceptLicense: "${WHO_ACCEPT_LICENSE:-true}"
+      saveAnalytics: "false"
+      include: "${WHO_ICD11_INCLUDE:-2026-01_es}"
+    expose:
+      - "80"
+    networks:
+      - clinical_net
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: clinical-postgres
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-clinical_coding}"
+      POSTGRES_USER: "${POSTGRES_USER:-clinical_app}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Debes definir POSTGRES_PASSWORD en .env}"
+    expose:
+      - "5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./db/init_pgvector_optional.sql:/docker-entrypoint-initdb.d/02-pgvector.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-clinical_app} -d $${POSTGRES_DB:-clinical_coding}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - clinical_net
+    restart: unless-stopped
+
+  api-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clinical-api-mcp
+    env_file:
+      - .env
+    environment:
+      WHO_ICD11_MODE: "local"
+      WHO_ICD11_BASE_URL: "${WHO_ICD11_BASE_URL:-http://who-icd11}"
+      WHO_ICD11_RELEASE: "${WHO_ICD11_RELEASE:-2026-01}"
+    ports:
+      - "${API_BIND_HOST:-127.0.0.1}:${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      who-icd11:
+        condition: service_started
+    networks:
+      - clinical_net
+    restart: unless-stopped
+
+networks:
+  clinical_net:
+    driver: bridge
+
+volumes:
+  postgres_data:

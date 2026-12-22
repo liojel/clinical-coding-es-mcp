@@ -1,0 +1,13 @@
+{
+  "actorSpecification": 1,
+  "name": "clinical-coding-es-mcp",
+  "title": "Codificación Clínica en Español (API + MCP)",
+  "description": "Servidor MCP (Streamable HTTP) y API REST determinista con 370,040 códigos oficiales: CIE-10-ES 2026, CIE-11 OMS (2026-01) y LOINC 2.83 (ES/AR/MX). Cero PII.",
+  "version": "0.2",
+  "usesStandbyMode": true,
+  "minMemoryMbytes": 256,
+  "maxMemoryMbytes": 1024,
+  "webServerMcpPath": "/mcp",
+  "dockerfile": "../Dockerfile",
+  "payPerEvent": true
+}

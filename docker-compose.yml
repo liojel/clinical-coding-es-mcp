@@ -1,0 +1,30 @@
+# Despliegue Opción B — Producción Komodo-Hosting-V2 (2 vCPU / 2 GB RAM)
+# Reutiliza Traefik v2.11 (komodo-hosting_komodo-network) y komodo-db (postgres:16-alpine)
+# Cero puertos expuestos al host y límite estricto de memoria.
+services:
+  api-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clinical-api-mcp
+    env_file:
+      - .env
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    volumes:
+      - ./data/raw:/srv/app/data/raw:ro
+    networks:
+      - komodo-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.clinical-api-mcp.rule=Host(`salud.komodohosting.cloud`)"
+      - "traefik.http.routers.clinical-api-mcp.entrypoints=websecure"
+      - "traefik.http.routers.clinical-api-mcp.tls.certresolver=myresolver"
+      - "traefik.http.services.clinical-api-mcp.loadbalancer.server.port=8000"
+      - "traefik.docker.network=komodo-hosting_komodo-network"
+
+networks:
+  komodo-network:
+    name: komodo-hosting_komodo-network
+    external: true

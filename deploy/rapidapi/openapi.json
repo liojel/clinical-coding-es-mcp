@@ -1,0 +1,1829 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "API + MCP de Codificación Clínica en Español",
+    "description": "API REST determinista y Servidor MCP (Streamable HTTP) de Codificación Clínica en Español: CIE-10-ES 6ª ed. (Diagnósticos y Procedimientos), CIE-11 OMS (2026-01) y LOINC 2.83 (ES/AR/MX). Solo datos oficiales de referencia; no almacena datos de pacientes ni constituye consejo médico.",
+    "version": "0.2.0"
+  },
+  "servers": [
+    {
+      "url": "https://salud.komodohosting.cloud",
+      "description": "Producción HTTPS (REST /v1 y MCP /mcp/)"
+    }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "tags": [
+          "Servicio"
+        ],
+        "summary": "Root",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Root  Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "Servicio"
+        ],
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Health Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/validate": {
+      "get": {
+        "tags": [
+          "Codificación Clínica"
+        ],
+        "summary": "Valida un código clínico oficial",
+        "description": "Verifica existencia exacta, condición de código final/facturable, jerarquía y notas en CIE10-DX, CIE10-PCS, CIE11 (OMS) o LOINC (ES/AR/MX).",
+        "operationId": "validate_code_v1_validate_get",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Código clínico a validar (p. ej. E11.9, I87.2, 5A11, 4548-4).",
+              "title": "Code"
+            },
+            "description": "Código clínico a validar (p. ej. E11.9, I87.2, 5A11, 4548-4).",
+            "examples": {
+              "cie10_dx": {
+                "summary": "CIE-10-ES Diabetes tipo 2",
+                "value": "E11.9"
+              },
+              "cie10_insuf": {
+                "summary": "CIE-10-ES Insuficiencia venosa",
+                "value": "I87.2"
+              },
+              "cie11": {
+                "summary": "CIE-11 Diabetes tipo 2",
+                "value": "5A11"
+              },
+              "loinc": {
+                "summary": "LOINC Hemoglobina A1c",
+                "value": "4548-4"
+              }
+            }
+          },
+          {
+            "name": "system",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Sistema: CIE10-DX, CIE10-PCS, CIE11 o LOINC.",
+              "title": "System"
+            },
+            "description": "Sistema: CIE10-DX, CIE10-PCS, CIE11 o LOINC.",
+            "examples": {
+              "cie10_dx": {
+                "summary": "Diagnósticos CIE-10-ES",
+                "value": "CIE10-DX"
+              },
+              "cie10_pcs": {
+                "summary": "Procedimientos CIE-10-ES",
+                "value": "CIE10-PCS"
+              },
+              "cie11": {
+                "summary": "CIE-11 OMS",
+                "value": "CIE11"
+              },
+              "loinc": {
+                "summary": "LOINC en español",
+                "value": "LOINC"
+              }
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-RapidAPI-Proxy-Secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateCodeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetro o sistema de codificación inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales ausentes o inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de peticiones excedido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o WHO ICD-API no disponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/cie10/search": {
+      "get": {
+        "tags": [
+          "Codificación Clínica"
+        ],
+        "summary": "Búsqueda híbrida en español sobre CIE-10-ES",
+        "description": "Búsqueda léxica sin tildes y por trigramas sobre CIE-10-ES 6ª edición (Enero 2026): 102,448 diagnósticos y 78,948 procedimientos oficiales.",
+        "operationId": "search_cie10_v1_cie10_search_get",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Término clínico o código parcial (tolerante a tildes).",
+              "title": "Query"
+            },
+            "description": "Término clínico o código parcial (tolerante a tildes).",
+            "examples": {
+              "neumonia": {
+                "summary": "Sin tildes",
+                "value": "neumonia"
+              },
+              "insuficiencia": {
+                "summary": "Vascular",
+                "value": "insuficiencia venosa"
+              },
+              "apendice": {
+                "summary": "Procedimiento",
+                "value": "apendice"
+              }
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "diagnostico o procedimiento.",
+              "default": "diagnostico",
+              "title": "Type"
+            },
+            "description": "diagnostico o procedimiento.",
+            "examples": {
+              "dx": {
+                "summary": "Diagnóstico",
+                "value": "diagnostico"
+              },
+              "pcs": {
+                "summary": "Procedimiento",
+                "value": "procedimiento"
+              }
+            }
+          },
+          {
+            "name": "billable_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Solo códigos finales/facturables.",
+              "default": false,
+              "title": "Billable Only"
+            },
+            "description": "Solo códigos finales/facturables."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "description": "Número máximo de resultados.",
+              "default": 10,
+              "title": "Limit"
+            },
+            "description": "Número máximo de resultados."
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-RapidAPI-Proxy-Secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cie10SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetro o sistema de codificación inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales ausentes o inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de peticiones excedido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o WHO ICD-API no disponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/cie11/search": {
+      "get": {
+        "tags": [
+          "Codificación Clínica"
+        ],
+        "summary": "Búsqueda estructurada en CIE-11 (WHO ICD-API v2 en español)",
+        "description": "Proxy normalizado contra WHO ICD-API v2 (release 2026-01, CC BY-ND 3.0 IGO) con caché persistente en PostgreSQL.",
+        "operationId": "search_cie11_v1_cie11_search_get",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Término clínico en español.",
+              "title": "Query"
+            },
+            "description": "Término clínico en español.",
+            "examples": {
+              "diabetes": {
+                "summary": "Diabetes",
+                "value": "diabetes mellitus tipo 2"
+              },
+              "hipertension": {
+                "summary": "Hipertensión",
+                "value": "hipertension esencial"
+              }
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "description": "Número máximo de resultados.",
+              "default": 10,
+              "title": "Limit"
+            },
+            "description": "Número máximo de resultados."
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-RapidAPI-Proxy-Secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cie11SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetro o sistema de codificación inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales ausentes o inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de peticiones excedido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o WHO ICD-API no disponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/loinc/search": {
+      "get": {
+        "tags": [
+          "Codificación Clínica"
+        ],
+        "summary": "Búsqueda de observaciones/laboratorio LOINC en español",
+        "description": "Consulta LOINC 2.83 respetando la variante regional oficial: es (esES12, 67,120), ar (esAR7, 38,293) o mx (esMX28, 83,231).",
+        "operationId": "search_loinc_es_v1_loinc_search_get",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Prueba de laboratorio o código LOINC.",
+              "title": "Query"
+            },
+            "description": "Prueba de laboratorio o código LOINC.",
+            "examples": {
+              "hba1c": {
+                "summary": "Hemoglobina A1c",
+                "value": "hemoglobina a1c"
+              },
+              "glucosa": {
+                "summary": "Glucosa",
+                "value": "glucosa"
+              },
+              "dimero": {
+                "summary": "Dímero D",
+                "value": "dimero d"
+              }
+            }
+          },
+          {
+            "name": "region",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Variante regional: es, ar o mx.",
+              "default": "es",
+              "title": "Region"
+            },
+            "description": "Variante regional: es, ar o mx.",
+            "examples": {
+              "es": {
+                "summary": "España (esES12)",
+                "value": "es"
+              },
+              "ar": {
+                "summary": "Argentina (esAR7)",
+                "value": "ar"
+              },
+              "mx": {
+                "summary": "México (esMX28)",
+                "value": "mx"
+              }
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "description": "Número máximo de resultados.",
+              "default": 10,
+              "title": "Limit"
+            },
+            "description": "Número máximo de resultados."
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-RapidAPI-Proxy-Secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoincSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetro o sistema de codificación inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales ausentes o inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de peticiones excedido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o WHO ICD-API no disponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/map": {
+      "post": {
+        "tags": [
+          "Codificación Clínica"
+        ],
+        "summary": "Mapea texto clínico libre en español a candidatos CIE-10-ES y CIE-11",
+        "description": "Recibe una descripción clínica o síntoma en lenguaje natural en español y devuelve códigos candidatos normalizados en CIE-10-ES y CIE-11 ordenados por puntaje.",
+        "operationId": "map_clinical_text_v1_map_post",
+        "parameters": [
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-RapidAPI-Proxy-Secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MapClinicalTextRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapClinicalTextResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetro o sistema de codificación inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales ausentes o inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de peticiones excedido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o WHO ICD-API no disponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Cie10Item": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "code_type": {
+            "type": "string",
+            "enum": [
+              "diagnostico",
+              "procedimiento"
+            ],
+            "title": "Code Type"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "billable": {
+            "type": "boolean",
+            "title": "Billable"
+          },
+          "parent_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Code"
+          },
+          "chapter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "requires_seventh_char": {
+            "type": "boolean",
+            "title": "Requires Seventh Char",
+            "default": false
+          },
+          "excludes1": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excludes1"
+          },
+          "score": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "code_type",
+          "title",
+          "billable",
+          "score",
+          "source"
+        ],
+        "title": "Cie10Item"
+      },
+      "Cie10SearchResponse": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System",
+            "description": "Identificador del sistema de codificación."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Versión o edición oficial del catálogo."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Fuente oficial y atribución."
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At",
+            "description": "Fecha/hora UTC ISO-8601."
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "description": "Aviso legal de referencia clínica.",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "diagnostico",
+              "procedimiento"
+            ],
+            "title": "Type"
+          },
+          "billable_only": {
+            "type": "boolean",
+            "title": "Billable Only"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/Cie10Item"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "version",
+          "source",
+          "query",
+          "type",
+          "billable_only",
+          "total",
+          "results"
+        ],
+        "title": "Cie10SearchResponse",
+        "description": "Respuesta de search_cie10."
+      },
+      "Cie11Item": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uri"
+          },
+          "chapter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter"
+          },
+          "is_leaf": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Leaf"
+          },
+          "score": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "title",
+          "score",
+          "source"
+        ],
+        "title": "Cie11Item"
+      },
+      "Cie11SearchResponse": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System",
+            "description": "Identificador del sistema de codificación."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Versión o edición oficial del catálogo."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Fuente oficial y atribución."
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At",
+            "description": "Fecha/hora UTC ISO-8601."
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "description": "Aviso legal de referencia clínica.",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/Cie11Item"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "version",
+          "source",
+          "query",
+          "total",
+          "results"
+        ],
+        "title": "Cie11SearchResponse",
+        "description": "Respuesta de search_cie11."
+      },
+      "ClinicalMappingCandidate": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "billable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billable"
+          },
+          "score": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "code",
+          "title",
+          "score",
+          "source"
+        ],
+        "title": "ClinicalMappingCandidate"
+      },
+      "ErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorDetail"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At"
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "LoincItem": {
+        "properties": {
+          "loinc_num": {
+            "type": "string",
+            "title": "Loinc Num"
+          },
+          "region": {
+            "type": "string",
+            "enum": [
+              "es",
+              "ar",
+              "mx"
+            ],
+            "title": "Region"
+          },
+          "linguistic_variant": {
+            "type": "string",
+            "title": "Linguistic Variant"
+          },
+          "long_common_name": {
+            "type": "string",
+            "title": "Long Common Name"
+          },
+          "short_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Name"
+          },
+          "component": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component"
+          },
+          "property": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property"
+          },
+          "time_aspect": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Aspect"
+          },
+          "system_specimen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Specimen"
+          },
+          "scale_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale Type"
+          },
+          "method_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method Type"
+          },
+          "loinc_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loinc Class"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "score": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loinc_num",
+          "region",
+          "linguistic_variant",
+          "long_common_name",
+          "score",
+          "source"
+        ],
+        "title": "LoincItem"
+      },
+      "LoincSearchResponse": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System",
+            "description": "Identificador del sistema de codificación."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Versión o edición oficial del catálogo."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Fuente oficial y atribución."
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At",
+            "description": "Fecha/hora UTC ISO-8601."
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "description": "Aviso legal de referencia clínica.",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "region": {
+            "type": "string",
+            "enum": [
+              "es",
+              "ar",
+              "mx"
+            ],
+            "title": "Region"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/LoincItem"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "version",
+          "source",
+          "query",
+          "region",
+          "total",
+          "results"
+        ],
+        "title": "LoincSearchResponse",
+        "description": "Respuesta de search_loinc_es."
+      },
+      "MapClinicalTextRequest": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 2,
+            "title": "Text",
+            "description": "Descripción clínica en español."
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "description": "Máximo de candidatos por sistema.",
+            "default": 5
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "MapClinicalTextRequest",
+        "examples": [
+          {
+            "limit": 5,
+            "text": "diabetes mellitus tipo 2"
+          },
+          {
+            "limit": 5,
+            "text": "insuficiencia venosa cronica"
+          }
+        ]
+      },
+      "MapClinicalTextResponse": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System",
+            "description": "Identificador del sistema de codificación."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Versión o edición oficial del catálogo."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Fuente oficial y atribución."
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At",
+            "description": "Fecha/hora UTC ISO-8601."
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "description": "Aviso legal de referencia clínica.",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "cie10_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ClinicalMappingCandidate"
+            },
+            "type": "array",
+            "title": "Cie10 Candidates"
+          },
+          "cie11_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ClinicalMappingCandidate"
+            },
+            "type": "array",
+            "title": "Cie11 Candidates"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ClinicalMappingCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "version",
+          "source",
+          "text"
+        ],
+        "title": "MapClinicalTextResponse",
+        "description": "Respuesta de map_clinical_text."
+      },
+      "ValidateCodeResponse": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System",
+            "description": "Identificador del sistema de codificación."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Versión o edición oficial del catálogo."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Fuente oficial y atribución."
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At",
+            "description": "Fecha/hora UTC ISO-8601."
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "description": "Aviso legal de referencia clínica.",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "normalized_code": {
+            "type": "string",
+            "title": "Normalized Code"
+          },
+          "is_valid": {
+            "type": "boolean",
+            "title": "Is Valid"
+          },
+          "billable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billable"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "parent_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Code"
+          },
+          "hierarchy": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Hierarchy"
+          },
+          "requires_seventh_char": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires Seventh Char"
+          },
+          "notes": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "version",
+          "source",
+          "code",
+          "normalized_code",
+          "is_valid"
+        ],
+        "title": "ValidateCodeResponse",
+        "description": "Respuesta de validate_code(code, system)."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "ApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Llave de acceso API para consumo directo."
+      },
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Token Bearer equivalente a X-API-Key."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Codificación Clínica",
+      "description": "Validación, búsqueda híbrida y mapeo determinista de códigos oficiales."
+    },
+    {
+      "name": "Servicio",
+      "description": "Información general y estado operativo del servicio."
+    }
+  ]
+}

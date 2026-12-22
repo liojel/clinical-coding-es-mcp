@@ -1,0 +1,31 @@
+# Entorno y secretos
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Datos oficiales locales (no versionar catálogos propietarios/pesados)
+data/raw/*
+!data/raw/cie10_es/
+!data/raw/loinc/
+data/raw/cie10_es/*
+!data/raw/cie10_es/.gitkeep
+data/raw/loinc/*
+!data/raw/loinc/.gitkeep
+
+# Logs y temporales
+*.log
+.DS_Store
+Thumbs.db

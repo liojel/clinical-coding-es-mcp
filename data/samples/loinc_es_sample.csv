@@ -1,0 +1,5 @@
+LOINC_NUM,COMPONENT,PROPERTY,TIME_ASPCT,SYSTEM,SCALE_TYP,METHOD_TYP,CLASS,LONG_COMMON_NAME,SHORTNAME,RELATEDNAMES2,STATUS
+2345-7,Glucosa,MCnc,Pt,Suero/Plasma,Qn,,CHEM,Glucosa [Masa/Volumen] en suero o plasma,Glucosa SuerPl-mCnc,Glucemia; Azúcar en sangre; GLU,ACTIVE
+4548-4,Hemoglobina A1c/Hemoglobina total,MFr,Pt,Sangre,Qn,,CHEM,Hemoglobina A1c/Hemoglobina total en sangre,HbA1c Sangre,Glicosilada; Glicada; Diabetes,ACTIVE
+718-7,Hemoglobina,MCnc,Pt,Sangre,Qn,,HEM/BC,Hemoglobina [Masa/Volumen] en sangre,Hb Sangre-mCnc,Hgb; Serie roja,ACTIVE
+2160-0,Creatinina,MCnc,Pt,Suero/Plasma,Qn,,CHEM,Creatinina [Masa/Volumen] en suero o plasma,Creatinina SuerPl-mCnc,Función renal; CREAT,ACTIVE

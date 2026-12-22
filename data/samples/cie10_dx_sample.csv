@@ -1,0 +1,7 @@
+codigo,descripcion,padre,capitulo,seccion,final,requiere_7_caracter,notas_7_caracter,excluye1,excluye2,incluye
+E11,Diabetes mellitus tipo 2,,E00-E89,Diabetes mellitus (E08-E13),false,false,{},E10|O24.4,,
+E11.9,Diabetes mellitus tipo 2 sin complicaciones,E11,E00-E89,Diabetes mellitus (E08-E13),true,false,{},E10.9|P70.2,E11.0-E11.8,Diabetes mellitus no insulinodependiente sin complicaciones
+I10,Hipertensión esencial (primaria),,I00-I99,Enfermedades hipertensivas (I10-I16),true,false,{},I15.-|O10-O16,,Hipertensión arterial esencial
+J18.9,"Neumonía, organismo no especificado",J18,J00-J99,Gripe y neumonía (J09-J18),true,false,{},J12.-|J13|J14|J15.-,,Neumonía no especificada
+S52.50,Fractura no especificada de extremo inferior de radio,S52.5,S00-T88,Traumatismos de antebrazo (S50-S59),false,true,"{""A"":""Contacto inicial por fractura cerrada"",""D"":""Contacto sucesivo por fractura con consolidación normal"",""S"":""Secuela""}",S52.6-,,
+S52.501A,"Fractura no especificada de extremo inferior de radio derecho, contacto inicial por fractura cerrada",S52.50,S00-T88,Traumatismos de antebrazo (S50-S59),true,true,"{""A"":""Contacto inicial por fractura cerrada""}",,,
