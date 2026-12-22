@@ -174,3 +174,39 @@ def test_mcp_requires_auth_when_api_key_configured() -> None:
         )
         assert ok_bearer.status_code == 200
         assert {t["name"] for t in ok_bearer.json()["result"]["tools"]} == EXPECTED_TOOLS
+
+
+def test_mcp_stdio_entrypoint_initialize_and_list_tools() -> None:
+    import subprocess
+    import sys
+
+    messages = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "pytest-stdio", "version": "1.0.0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    ]
+    stdin_payload = "\n".join(json.dumps(msg) for msg in messages) + "\n"
+
+    proc = subprocess.run(
+        [sys.executable, "-u", "-m", "app.mcp_server"],
+        input=stdin_payload,
+        text=True,
+        capture_output=True,
+        timeout=20,
+        check=True,
+    )
+
+    responses = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    by_id = {resp["id"]: resp for resp in responses if "id" in resp}
+    assert by_id[1]["result"]["serverInfo"]["name"] == "clinical-coding-es-mcp"
+    tool_names = {tool["name"] for tool in by_id[2]["result"]["tools"]}
+    assert tool_names == EXPECTED_TOOLS

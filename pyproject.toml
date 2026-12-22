@@ -33,6 +33,9 @@ dev = [
     "pyyaml>=6.0.0",
 ]
 
+[project.scripts]
+clinical-coding-es-mcp = "app.mcp_server.__main__:main"
+
 [tool.setuptools.packages.find]
 include = ["app*", "etl*"]
 
