@@ -9,7 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="/cardioasist/icon.svg" />
   <link rel="icon" type="image/png" sizes="192x192" href="/cardioasist/icon-192.png" />
   <link rel="apple-touch-icon" sizes="192x192" href="/cardioasist/icon-192.png" />
-  <link rel="stylesheet" href="/cardioasist/styles.css" />
+  <link rel="stylesheet" href="/cardioasist/styles.css?v=3" />
   <title>CardioAsist</title>
 </head>
 <body>
@@ -48,14 +48,14 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="install-btn" type="button" class="btn-install" hidden>Instalar</button>
+        <button id="install-btn" type="button" class="btn-install">Instalar</button>
         <button id="logout-btn" type="button" class="btn-ghost">Salir</button>
       </div>
     </header>
 
-    <div id="ios-install-hint" class="ios-hint" hidden>
-      <span>En iPhone/iPad: pulsa <strong>Compartir → Añadir a pantalla de inicio</strong>.</span>
-      <button id="ios-hint-close" type="button" class="btn-ghost tiny">OK</button>
+    <div id="install-guide" class="ios-hint" hidden>
+      <span id="install-guide-text">Pulsa el menú del navegador (⋮) → <strong>Añadir a pantalla de inicio</strong> → <strong>Instalar</strong>.</span>
+      <button id="install-guide-close" type="button" class="btn-ghost tiny">OK</button>
     </div>
 
     <div class="pii-strip">
@@ -133,6 +133,6 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/cardioasist/app.js" defer></script>
+  <script src="/cardioasist/app.js?v=3" defer></script>
 </body>
 </html>

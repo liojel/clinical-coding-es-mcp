@@ -200,9 +200,11 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             assert resp.headers.get("referrer-policy") == "no-referrer"
             if path.endswith("sw.js"):
                 assert resp.headers.get("service-worker-allowed") == "/cardioasist/"
-                assert "cardioasist-shell-v2" in resp.text
+                assert "cardioasist-shell-v3" in resp.text
                 assert "/cardioasist/icon-192.png" in resp.text
                 assert "/cardioasist/icon-512.png" in resp.text
+            if path.endswith(("app.js", "styles.css")):
+                assert resp.headers.get("cache-control") == "no-cache"
             if path.endswith("manifest.webmanifest"):
                 assert "application/manifest+json" in resp.headers.get("content-type", "")
                 manifest = json.loads(resp.text)
@@ -211,8 +213,10 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
                     for ic in manifest["icons"]
                     if ic["type"] == "image/png"
                 }
-                assert ("192x192", "image/png", "any maskable") in png_icons
-                assert ("512x512", "image/png", "any maskable") in png_icons
+                assert ("192x192", "image/png", "any") in png_icons
+                assert ("192x192", "image/png", "maskable") in png_icons
+                assert ("512x512", "image/png", "any") in png_icons
+                assert ("512x512", "image/png", "maskable") in png_icons
             if path.endswith("icon-192.png"):
                 assert resp.headers.get("content-type") == "image/png"
                 assert resp.content[:8] == b"\x89PNG\r\n\x1a\n"
@@ -222,9 +226,11 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
                 assert resp.content[:8] == b"\x89PNG\r\n\x1a\n"
                 assert struct.unpack(">II", resp.content[16:24]) == (512, 512)
             if path == "/cardioasist/":
-                assert 'id="install-btn"' in resp.text
+                assert 'id="install-btn" type="button" class="btn-install">Instalar<' in resp.text
+                assert "/cardioasist/app.js?v=3" in resp.text
+                assert "/cardioasist/styles.css?v=3" in resp.text
                 assert 'href="/cardioasist/icon-192.png"' in resp.text
-                assert 'id="ios-install-hint"' in resp.text
+                assert 'id="install-guide"' in resp.text
 
         assert c.get("/cardioasist/..%2F..%2F.env").status_code == 404
         assert c.get("/cardioasist/no-existe.js").status_code == 404

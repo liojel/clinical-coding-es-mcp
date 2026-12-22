@@ -236,10 +236,10 @@ def _serve_asset(filename: str) -> FileResponse:
     if filename == "sw.js":
         headers["Service-Worker-Allowed"] = "/cardioasist/"
         headers["Cache-Control"] = "no-cache"
-    elif filename in {"index.html", "manifest.webmanifest"}:
+    elif filename in {"index.html", "manifest.webmanifest", "app.js", "styles.css"}:
         headers["Cache-Control"] = "no-cache"
     else:
-        headers["Cache-Control"] = "public, max-age=3600"
+        headers["Cache-Control"] = "public, max-age=86400"
     return FileResponse(path=str(target), media_type=media_type, headers=headers)
 
 

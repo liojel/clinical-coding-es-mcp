@@ -29,22 +29,34 @@
     return isIos && isSafari;
   }
 
+  function getInstallGuideMessage() {
+    if (isIosSafari()) {
+      return "En iPhone/iPad: pulsa Compartir → Añadir a pantalla de inicio.";
+    }
+    return "En Chrome Android: pulsa menú (⋮) → Añadir a pantalla de inicio → Instalar.";
+  }
+
   function syncInstallUi() {
     const btn = $("install-btn");
-    const iosHint = $("ios-install-hint");
+    const guide = $("install-guide");
+    const guideText = $("install-guide-text");
     if (isStandaloneMode()) {
       btn.hidden = true;
-      iosHint.hidden = true;
+      guide.hidden = true;
       return;
     }
-    btn.hidden = !state.deferredPrompt;
+    // Siempre visible en navegador web hasta instalar (usa prompt nativo o guía de 2 pasos)
+    btn.hidden = false;
     let dismissed = false;
     try {
       dismissed = localStorage.getItem(STORAGE_IOS_HINT) === "1";
     } catch {
       dismissed = false;
     }
-    iosHint.hidden = !(isIosSafari() && !dismissed && !state.deferredPrompt);
+    if (isIosSafari() && !dismissed && !state.deferredPrompt) {
+      guideText.textContent = getInstallGuideMessage();
+      guide.hidden = false;
+    }
   }
 
   function el(tag, className, text) {
@@ -576,24 +588,33 @@
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("/cardioasist/sw.js", { scope: "/cardioasist/" }).catch(() => {});
+      navigator.serviceWorker
+        .register("/cardioasist/sw.js", { scope: "/cardioasist/" })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
     });
   }
 
   window.addEventListener("beforeinstallprompt", (ev) => {
     ev.preventDefault();
     state.deferredPrompt = ev;
+    $("install-guide").hidden = true;
     syncInstallUi();
   });
 
   window.addEventListener("appinstalled", () => {
     state.deferredPrompt = null;
+    $("install-guide").hidden = true;
     syncInstallUi();
     showToast("CardioAsist instalada");
   });
 
   $("install-btn").addEventListener("click", async () => {
-    if (!state.deferredPrompt) return;
+    if (!state.deferredPrompt) {
+      $("install-guide-text").textContent = getInstallGuideMessage();
+      $("install-guide").hidden = false;
+      return;
+    }
     const promptEvent = state.deferredPrompt;
     state.deferredPrompt = null;
     try {
@@ -608,8 +629,8 @@
     syncInstallUi();
   });
 
-  $("ios-hint-close").addEventListener("click", () => {
-    $("ios-install-hint").hidden = true;
+  $("install-guide-close").addEventListener("click", () => {
+    $("install-guide").hidden = true;
     try {
       localStorage.setItem(STORAGE_IOS_HINT, "1");
     } catch {
