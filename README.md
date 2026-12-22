@@ -157,6 +157,14 @@ El endpoint acepta `Authorization: Bearer <API_KEY>` o `X-API-Key: <API_KEY>`:
 
 ---
 
+## Licencia del código
+
+El código fuente de este repositorio se distribuye bajo la licencia **MIT** (consulta el archivo [LICENSE](LICENSE)).
+
+> Esta licencia aplica **únicamente al código fuente del software** y no altera ni sustituye las licencias, atribuciones ni términos de uso de los catálogos clínicos oficiales detallados a continuación.
+
+---
+
 ## Atribuciones y licencias de fuentes oficiales
 
 - **CIE-11 (OMS):** Datos servidos sin alterar desde WHO ICD-API v2 (`CC BY-ND 3.0 IGO`).
