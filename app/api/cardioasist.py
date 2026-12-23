@@ -28,6 +28,7 @@ ALLOWED_ASSETS: dict[str, str] = {
     "index.html": "text/html; charset=utf-8",
     "styles.css": "text/css; charset=utf-8",
     "app.js": "application/javascript; charset=utf-8",
+    "clinical.js": "application/javascript; charset=utf-8",
     "manifest.webmanifest": "application/manifest+json; charset=utf-8",
     "sw.js": "application/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",
@@ -51,6 +52,7 @@ PWA_SECURITY_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
 }
 
 
@@ -236,7 +238,7 @@ def _serve_asset(filename: str) -> FileResponse:
     if filename == "sw.js":
         headers["Service-Worker-Allowed"] = "/cardioasist/"
         headers["Cache-Control"] = "no-cache"
-    elif filename in {"index.html", "manifest.webmanifest", "app.js", "styles.css"}:
+    elif filename in {"index.html", "manifest.webmanifest", "app.js", "clinical.js", "styles.css"}:
         headers["Cache-Control"] = "no-cache"
     else:
         headers["Cache-Control"] = "public, max-age=86400"

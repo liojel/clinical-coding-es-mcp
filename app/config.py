@@ -81,6 +81,16 @@ class Settings(BaseSettings):
     cardioasist_session_ttl_seconds: int = 2592000
     cardioasist_cookie_secure: bool = True
 
+    # CardioAsist v2 — Registro Quirúrgico CV (PHI AES-256-GCM + sesión clínica dedicada)
+    cardioasist_phi_key: str = ""
+    cardioasist_phi_legacy_keys: str = ""
+    cardioasist_clinical_session_secret: str = ""
+    cardioasist_clinical_session_ttl_seconds: int = 43200
+    cardioasist_clinical_login_max_attempts: int = 5
+    cardioasist_clinical_login_window_seconds: int = 900
+    cardioasist_clinical_login_lockout_seconds: int = 1800
+    cardioasist_clinical_login_ban_threshold_24h: int = 15
+
     # Sesión segura Panel Admin /ops/ (cookie HttpOnly independiente + anti-bruteforce)
     admin_session_secret: str = ""
     admin_session_ttl_seconds: int = 43200

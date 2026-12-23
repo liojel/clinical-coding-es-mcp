@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from app.api.admin import router as admin_router
 from app.api.billing import router as billing_router
 from app.api.cardioasist import router as cardioasist_router
+from app.api.cardioasist_clinical import router as cardioasist_clinical_router
 from app.api.medicamentos import router as medicamentos_router
 from app.api.v1 import router as v1_router
 from app.clients.aemps_cima import AempsCimaClient
@@ -27,6 +28,7 @@ from app.db import DatabaseManager
 from app.exceptions import AppError
 from app.mcp_server.server import build_mcp_server
 from app.repositories.billing_repo import BillingRepository
+from app.repositories.cardioasist_repo import CardioAsistRepository
 from app.repositories.cie10_repo import Cie10Repository
 from app.repositories.cima_cache_repo import CimaCacheRepository
 from app.repositories.icd11_cache_repo import Icd11CacheRepository
@@ -50,6 +52,7 @@ from app.security import (
 from app.services.cima_service import CimaService
 from app.services.coding_service import CodingService
 from app.services.crypto_billing import hash_api_key
+from app.services.phi_crypto import PhiCipher
 from app.services.x402_service import (
     build_payment_required_payload,
     get_x402_price_atomic,
@@ -111,6 +114,8 @@ def create_app(
     cima_cache_repo: Any | None = None,
     icd11_cache_repo: Any | None = None,
     billing_http_client: Any | None = None,
+    cardioasist_repo: Any | None = None,
+    phi_cipher: PhiCipher | None = None,
 ) -> FastAPI:
     """Construye la aplicación FastAPI montando REST /v1, /cardioasist/, /pricing y /mcp."""
     cfg = settings or get_settings()
@@ -123,6 +128,13 @@ def create_app(
     resolved_usage_repo = usage_repo
     resolved_cima_cache_repo = cima_cache_repo
     resolved_icd11_cache_repo = icd11_cache_repo
+    resolved_cardioasist_repo = cardioasist_repo
+    resolved_phi_cipher = phi_cipher
+
+    if resolved_phi_cipher is None and cfg.cardioasist_phi_key.strip():
+        resolved_phi_cipher = PhiCipher(
+            cfg.cardioasist_phi_key, cfg.cardioasist_phi_legacy_keys
+        )
 
     if coding_service is None:
         db_manager = DatabaseManager(cfg.database_url)
@@ -132,6 +144,8 @@ def create_app(
             resolved_billing_repo = BillingRepository(db_manager.session_factory)
         if resolved_usage_repo is None:
             resolved_usage_repo = UsageRepository(db_manager.session_factory)
+        if resolved_cardioasist_repo is None:
+            resolved_cardioasist_repo = CardioAsistRepository(db_manager.session_factory)
         who_client = WhoIcd11Client(
             base_url=cfg.who_icd11_base_url,
             release=cfg.who_icd11_release,
@@ -176,6 +190,10 @@ def create_app(
         admin_login_window_seconds=cfg.admin_login_window_seconds,
         admin_login_lockout_seconds=cfg.admin_login_lockout_seconds,
         admin_login_ban_threshold_24h=cfg.admin_login_ban_threshold_24h,
+        clinical_login_max_attempts=cfg.cardioasist_clinical_login_max_attempts,
+        clinical_login_window_seconds=cfg.cardioasist_clinical_login_window_seconds,
+        clinical_login_lockout_seconds=cfg.cardioasist_clinical_login_lockout_seconds,
+        clinical_login_ban_threshold_24h=cfg.cardioasist_clinical_login_ban_threshold_24h,
     )
 
     mcp_server = build_mcp_server(coding_service, cfg)
@@ -277,6 +295,8 @@ def create_app(
     app.state.cima_cache_repo = resolved_cima_cache_repo
     app.state.icd11_cache_repo = resolved_icd11_cache_repo
     app.state.billing_http_client = billing_http_client
+    app.state.cardioasist_repo = resolved_cardioasist_repo
+    app.state.phi_cipher = resolved_phi_cipher
 
     if cfg.parsed_cors_origins:
         app.add_middleware(
@@ -300,10 +320,19 @@ def create_app(
         started = time.perf_counter()
         client_ip = get_real_client_ip(request)
         path = request.url.path
+        is_clinical_route = (
+            path.startswith("/v1/cardioasist/clinical/")
+            or path == "/v1/cardioasist/cases"
+            or path.startswith("/v1/cardioasist/cases/")
+            or path.startswith("/v1/cardioasist/cie10/")
+            or path == "/v1/cardioasist/stats"
+            or path == "/v1/cardioasist/export"
+        )
         is_tracked_route = (
             request.method != "OPTIONS"
             and (path.startswith("/v1") or path.startswith("/mcp"))
             and not path.startswith("/v1/admin")
+            and not is_clinical_route
         )
         actor_type = "public"
         api_key_id: int | None = None
@@ -426,6 +455,13 @@ def create_app(
                     )
                 return err_resp
             request.state.auth_verified = True
+            resp = await call_next(request)
+            resp.headers.setdefault("Cache-Control", "no-store")
+            resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow, noarchive")
+            return resp
+
+        # Endpoints clínicos CardioAsist v2: auth aislada kmd_ca_clin_session en el router
+        if is_clinical_route:
             resp = await call_next(request)
             resp.headers.setdefault("Cache-Control", "no-store")
             resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow, noarchive")
@@ -638,7 +674,26 @@ def create_app(
         )
 
     @app.exception_handler(RequestValidationError)
-    async def handle_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    async def handle_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        if request.url.path.startswith("/v1/cardioasist"):
+            # Nunca reflejar 'input' ni 'ctx' en errores 422 clínicos (anti-fuga PHI)
+            safe_errors = [
+                {
+                    "loc": err.get("loc"),
+                    "msg": err.get("msg"),
+                    "type": err.get("type"),
+                }
+                for err in exc.errors()
+            ]
+            return _error_response(
+                status_code=422,
+                code="VALIDATION_ERROR",
+                message="Los parámetros enviados no cumplen el esquema requerido.",
+                details={"errors": safe_errors},
+                notice=cfg.notice,
+            )
         return _error_response(
             status_code=422,
             code="VALIDATION_ERROR",
@@ -724,6 +779,7 @@ def create_app(
 
     app.include_router(admin_router)
     app.include_router(billing_router)
+    app.include_router(cardioasist_clinical_router)
     app.include_router(cardioasist_router)
     app.include_router(medicamentos_router)
     app.include_router(v1_router)

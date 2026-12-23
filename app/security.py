@@ -106,6 +106,8 @@ _SECRET_LEAK_RE = re.compile(
     r"|/root/komodo[^\s\"']*"
     r"|/srv/app/\.env[^\s\"']*"
     r"|POSTGRES_PASSWORD\s*[:=]\s*[^\s\"']+"
+    r"|CARDIOASIST_PHI_KEY\s*[:=]\s*[^\s\"']+"
+    r"|CARDIOASIST_CLINICAL_SESSION_SECRET\s*[:=]\s*[^\s\"']+"
     r"|WHO_ICD11_CLIENT_SECRET\s*[:=]\s*[^\s\"']+)",
     re.IGNORECASE,
 )
@@ -372,6 +374,84 @@ def verify_admin_session(
     return {"role": "admin", "iat": iat, "exp": exp}
 
 
+CARDIOASIST_CLINICAL_COOKIE = "kmd_ca_clin_session"
+CARDIOASIST_CLINICAL_COOKIE_PATH = "/v1/cardioasist"
+
+
+def resolve_clinical_session_secret(clinical_secret: str, fallback_api_key: str = "") -> str:
+    """Devuelve el secreto HMAC aislado para sesiones clínicas CardioAsist v2."""
+    explicit = (clinical_secret or "").strip()
+    if explicit:
+        return explicit
+    fallback = (fallback_api_key or "").strip()
+    if fallback:
+        return hashlib.sha256(f"cardioasist-clinical-session:{fallback}".encode()).hexdigest()
+    return ""
+
+
+def sign_clinical_session(
+    *,
+    user_id: int,
+    username: str,
+    role: str,
+    secret: str,
+    ttl_seconds: int = 43200,
+) -> tuple[str, int]:
+    """Firma cookie clínica (uid, usr, role, iat, exp) con HMAC-SHA256."""
+    now = int(time.time())
+    bounded_ttl = max(300, min(86400, int(ttl_seconds)))
+    exp = now + bounded_ttl
+    payload_bytes = json.dumps(
+        {
+            "uid": int(user_id),
+            "usr": username.strip().lower(),
+            "role": role.strip(),
+            "iat": now,
+            "exp": exp,
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    payload_b64 = _b64url_encode(payload_bytes)
+    sig_hex = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload_b64}.{sig_hex}", exp
+
+
+def verify_clinical_session(token: str | None, secret: str) -> dict[str, Any] | None:
+    """Verifica firma HMAC-SHA256 y expiración de la cookie kmd_ca_clin_session."""
+    if not token or not secret:
+        return None
+    parts = token.strip().split(".")
+    if len(parts) != 2:
+        return None
+    payload_b64, sig_hex = parts
+    expected_sig = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(sig_hex, expected_sig):
+        return None
+    try:
+        data = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        uid = int(data["uid"])
+        usr = str(data["usr"])
+        role = str(data["role"])
+        iat = int(data["iat"])
+        exp = int(data["exp"])
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return None
+    if uid <= 0 or not usr or role not in {"surgeon", "researcher", "admin"}:
+        return None
+    if exp <= int(time.time()):
+        return None
+    return {"user_id": uid, "username": usr, "role": role, "iat": iat, "exp": exp}
+
+
 AlertSender = Callable[[str], Any]
 
 
@@ -394,6 +474,10 @@ class ActiveDefenseGuard:
         admin_login_window_seconds: int = 900,
         admin_login_lockout_seconds: int = 1800,
         admin_login_ban_threshold_24h: int = 15,
+        clinical_login_max_attempts: int = 5,
+        clinical_login_window_seconds: int = 900,
+        clinical_login_lockout_seconds: int = 1800,
+        clinical_login_ban_threshold_24h: int = 15,
     ) -> None:
         self.rate_limit_per_min = max(1, rate_limit_per_min)
         self.rate_limit_per_day = max(1, rate_limit_per_day)
@@ -419,6 +503,15 @@ class ActiveDefenseGuard:
         self._admin_failures: dict[str, deque[float]] = {}
         self._admin_failures_24h: dict[str, deque[float]] = {}
         self._admin_lockouts: dict[str, float] = {}
+        self.clinical_login_max_attempts = max(1, int(clinical_login_max_attempts))
+        self.clinical_login_window_seconds = max(60, int(clinical_login_window_seconds))
+        self.clinical_login_lockout_seconds = max(60, int(clinical_login_lockout_seconds))
+        self.clinical_login_ban_threshold_24h = max(
+            self.clinical_login_max_attempts, int(clinical_login_ban_threshold_24h)
+        )
+        self._clinical_failures: dict[str, deque[float]] = {}
+        self._clinical_failures_24h: dict[str, deque[float]] = {}
+        self._clinical_lockouts: dict[str, float] = {}
 
     def is_whitelisted(self, ip: str) -> bool:
         return is_whitelisted_ip(ip, self.whitelist_ips)
@@ -543,6 +636,65 @@ class ActiveDefenseGuard:
         with self._lock:
             self._admin_failures.pop(ip, None)
             self._admin_lockouts.pop(ip, None)
+
+    def check_clinical_login_allowed(self, ip: str) -> tuple[bool, int]:
+        """Verifica si una IP no está bajo bloqueo temporal de login clínico."""
+        now = time.time()
+        with self._lock:
+            expires_at = self._clinical_lockouts.get(ip)
+            if expires_at is None:
+                return True, 0
+            if expires_at <= now:
+                self._clinical_lockouts.pop(ip, None)
+                return True, 0
+            return False, max(1, int(expires_at - now))
+
+    def record_clinical_login_failure(self, ip: str) -> tuple[bool, int, bool]:
+        """Registra un fallo de login clínico (aislado de admin); devuelve (locked, retry, ban)."""
+        now = time.time()
+        cutoff_win = now - float(self.clinical_login_window_seconds)
+        cutoff_24h = now - 86400.0
+        locked_now = False
+        retry_after = 0
+        escalated_ban = False
+        should_ban = False
+
+        with self._lock:
+            if ip not in self._clinical_failures:
+                self._prune_dict_if_needed(self._clinical_failures)
+            if ip not in self._clinical_failures_24h:
+                self._prune_dict_if_needed(self._clinical_failures_24h)
+
+            f_win = self._clinical_failures.setdefault(ip, deque())
+            while f_win and f_win[0] < cutoff_win:
+                f_win.popleft()
+            f_win.append(now)
+
+            f_day = self._clinical_failures_24h.setdefault(ip, deque())
+            while f_day and f_day[0] < cutoff_24h:
+                f_day.popleft()
+            f_day.append(now)
+
+            if len(f_win) >= self.clinical_login_max_attempts:
+                self._prune_dict_if_needed(self._clinical_lockouts)
+                self._clinical_lockouts[ip] = now + float(self.clinical_login_lockout_seconds)
+                f_win.clear()
+                locked_now = True
+                retry_after = int(self.clinical_login_lockout_seconds)
+
+            if len(f_day) >= self.clinical_login_ban_threshold_24h:
+                should_ban = True
+
+        if should_ban and not self.is_whitelisted(ip):
+            escalated_ban = self.ban_ip(ip, reason="clinical-bruteforce")
+
+        return locked_now, retry_after, escalated_ban
+
+    def clear_clinical_login_failures(self, ip: str) -> None:
+        """Limpia fallos recientes y bloqueo temporal de login clínico tras éxito."""
+        with self._lock:
+            self._clinical_failures.pop(ip, None)
+            self._clinical_lockouts.pop(ip, None)
 
     def should_send_alert(self, ip: str) -> bool:
         now = time.time()

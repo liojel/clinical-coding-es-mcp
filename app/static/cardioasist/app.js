@@ -122,9 +122,35 @@
 
   function setSessionMeta(info) {
     state.session = info;
+    if (info.mode === "clinical") {
+      $("session-meta").textContent = `${info.display_name || info.username} · Registro CV`;
+      return;
+    }
     const label = info.client_label || info.key_prefix || "Colega";
     const rem = info.requests_remaining;
     $("session-meta").textContent = `${label} · ${rem} req disp.`;
+  }
+
+  function applyRoleUi(isClinical) {
+    document.querySelectorAll(".clin-only").forEach((n) => {
+      n.hidden = !isClinical;
+    });
+    $("bottom-nav").classList.toggle("nav-5", isClinical);
+    const strip = $("pii-strip");
+    if (strip) {
+      strip.textContent = isClinical
+        ? "Modo Registro Clínico · PHI cifrada AES-256-GCM en servidor · Exportación anonimizada"
+        : "Referencia oficial AEMPS CIMA / CIE / LOINC · Cero datos de pacientes (PII)";
+    }
+  }
+
+  function setAuthMode(mode) {
+    const isClin = mode === "clinical";
+    $("mode-clinical-btn").classList.toggle("active", isClin);
+    $("mode-colleague-btn").classList.toggle("active", !isClin);
+    $("clinical-login-form").hidden = !isClin;
+    $("login-form").hidden = isClin;
+    $("login-error").hidden = true;
   }
 
   function showAuth(message) {
@@ -140,11 +166,25 @@
   }
 
   function showApp(info) {
+    const isClinical = info.mode === "clinical";
+    applyRoleUi(isClinical);
     setSessionMeta(info);
     $("auth-screen").hidden = true;
     $("app-shell").hidden = false;
     renderFavs();
+    if (isClinical && window.CardioAsistClinical) {
+      switchTab("registry");
+      window.CardioAsistClinical.onEnter(info);
+    } else {
+      switchTab("drugs");
+    }
   }
+
+  window.CardioAsistApp = {
+    onClinicalLogout(msg) {
+      showAuth(msg || "");
+    },
+  };
 
   async function apiFetch(url, options = {}) {
     const resp = await fetch(url, {
@@ -191,6 +231,14 @@
       }
     }
 
+    if (window.CardioAsistClinical) {
+      const clinUser = await window.CardioAsistClinical.checkSession();
+      if (clinUser) {
+        showApp({ ...clinUser, mode: "clinical" });
+        return;
+      }
+    }
+
     try {
       const data = await apiFetch("/v1/cardioasist/session");
       showApp(data);
@@ -200,13 +248,16 @@
   }
 
   function switchTab(tab) {
-    ["drugs", "codes", "favs"].forEach((name) => {
-      $(`view-${name}`).hidden = name !== tab;
+    ["registry", "stats", "drugs", "codes", "favs"].forEach((name) => {
+      const view = $(`view-${name}`);
+      if (view) view.hidden = name !== tab;
     });
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === tab);
     });
     if (tab === "favs") renderFavs();
+    if (tab === "registry" && window.CardioAsistClinical) window.CardioAsistClinical.loadCases();
+    if (tab === "stats" && window.CardioAsistClinical) window.CardioAsistClinical.loadStats();
   }
 
   function buildBadges(med) {
@@ -511,6 +562,27 @@
   }
 
   // Bindings
+  $("mode-clinical-btn").addEventListener("click", () => setAuthMode("clinical"));
+  $("mode-colleague-btn").addEventListener("click", () => setAuthMode("colleague"));
+
+  $("clinical-login-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const u = $("clin-username").value.trim();
+    const p = $("clin-password").value;
+    if (!u || !p || !window.CardioAsistClinical) return;
+    $("clin-login-btn").disabled = true;
+    try {
+      const user = await window.CardioAsistClinical.login(u, p);
+      $("clin-password").value = "";
+      showApp({ ...user, mode: "clinical" });
+      showToast("Sesión clínica activada");
+    } catch (err) {
+      showAuth(err.message);
+    } finally {
+      $("clin-login-btn").disabled = false;
+    }
+  });
+
   $("login-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const key = $("api-key-input").value.trim();
@@ -527,6 +599,9 @@
 
   $("logout-btn").addEventListener("click", async () => {
     try {
+      if (window.CardioAsistClinical && window.CardioAsistClinical.isActive()) {
+        await window.CardioAsistClinical.logout();
+      }
       await fetch("/v1/cardioasist/logout", { method: "POST", credentials: "same-origin" });
     } catch {
       /* noop */

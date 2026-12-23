@@ -1,13 +1,14 @@
 "use strict";
 
-const SHELL_CACHE = "cardioasist-shell-v3";
+const SHELL_CACHE = "cardioasist-shell-v4";
 const API_CACHE = "cardioasist-api-v1";
 const MAX_API_ENTRIES = 30;
 
 const SHELL_ASSETS = [
   "/cardioasist/",
-  "/cardioasist/styles.css?v=3",
-  "/cardioasist/app.js?v=3",
+  "/cardioasist/styles.css?v=4",
+  "/cardioasist/clinical.js?v=4",
+  "/cardioasist/app.js?v=4",
   "/cardioasist/manifest.webmanifest",
   "/cardioasist/icon.svg",
   "/cardioasist/icon-192.png",
@@ -58,6 +59,9 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // Cero caché en endpoints clínicos/PHI de CardioAsist v2
+  if (url.pathname.startsWith("/v1/cardioasist/")) return;
 
   if (url.pathname.startsWith("/v1/medicamentos/")) {
     event.respondWith(

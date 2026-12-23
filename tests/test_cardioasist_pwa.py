@@ -187,6 +187,7 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             "/cardioasist/",
             "/cardioasist/styles.css",
             "/cardioasist/app.js",
+            "/cardioasist/clinical.js",
             "/cardioasist/manifest.webmanifest",
             "/cardioasist/sw.js",
             "/cardioasist/icon.svg",
@@ -198,12 +199,15 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             assert "default-src 'self'" in resp.headers.get("content-security-policy", "")
             assert resp.headers.get("x-content-type-options") == "nosniff"
             assert resp.headers.get("referrer-policy") == "no-referrer"
+            assert "noindex" in resp.headers.get("x-robots-tag", "")
             if path.endswith("sw.js"):
                 assert resp.headers.get("service-worker-allowed") == "/cardioasist/"
-                assert "cardioasist-shell-v3" in resp.text
+                assert "cardioasist-shell-v4" in resp.text
+                assert "/cardioasist/clinical.js?v=4" in resp.text
+                assert "/v1/cardioasist/" in resp.text
                 assert "/cardioasist/icon-192.png" in resp.text
                 assert "/cardioasist/icon-512.png" in resp.text
-            if path.endswith(("app.js", "styles.css")):
+            if path.endswith(("app.js", "clinical.js", "styles.css")):
                 assert resp.headers.get("cache-control") == "no-cache"
             if path.endswith("manifest.webmanifest"):
                 assert "application/manifest+json" in resp.headers.get("content-type", "")
@@ -227,8 +231,9 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
                 assert struct.unpack(">II", resp.content[16:24]) == (512, 512)
             if path == "/cardioasist/":
                 assert 'id="install-btn" type="button" class="btn-install">Instalar<' in resp.text
-                assert "/cardioasist/app.js?v=3" in resp.text
-                assert "/cardioasist/styles.css?v=3" in resp.text
+                assert "/cardioasist/app.js?v=4" in resp.text
+                assert "/cardioasist/clinical.js?v=4" in resp.text
+                assert "/cardioasist/styles.css?v=4" in resp.text
                 assert 'href="/cardioasist/icon-192.png"' in resp.text
                 assert 'id="install-guide"' in resp.text
 
