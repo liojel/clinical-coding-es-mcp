@@ -132,15 +132,16 @@
   }
 
   function applyRoleUi(isClinical) {
-    document.querySelectorAll(".clin-only").forEach((n) => {
-      n.hidden = !isClinical;
-    });
-    $("bottom-nav").classList.toggle("nav-5", isClinical);
+    // Las 5 pestañas (incluyendo Registro y Stats v2) permanecen SIEMPRE visibles
+    $("bottom-nav").classList.add("nav-5");
     const strip = $("pii-strip");
     if (strip) {
       strip.textContent = isClinical
         ? "Modo Registro Clínico · PHI cifrada AES-256-GCM en servidor · Exportación anonimizada"
-        : "Referencia oficial AEMPS CIMA / CIE / LOINC · Cero datos de pacientes (PII)";
+        : "CardioAsist v2 · Referencia CIMA/CIE/LOINC + acceso Registro CV cifrado (AES-256-GCM)";
+    }
+    if (window.CardioAsistClinical && window.CardioAsistClinical.syncClinicalGateUi) {
+      window.CardioAsistClinical.syncClinicalGateUi();
     }
   }
 
@@ -182,7 +183,15 @@
 
   window.CardioAsistApp = {
     onClinicalLogout(msg) {
-      showAuth(msg || "");
+      applyRoleUi(false);
+      if (msg) showToast(msg);
+      if (!state.session || state.session.mode === "clinical") showAuth(msg || "");
+    },
+    onClinicalActivated(user) {
+      const merged = { ...user, mode: "clinical" };
+      applyRoleUi(true);
+      setSessionMeta(merged);
+      if (window.CardioAsistClinical) window.CardioAsistClinical.onEnter(merged);
     },
   };
 
@@ -662,10 +671,22 @@
   });
 
   if ("serviceWorker" in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let swReloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || swReloaded) return;
+      swReloaded = true;
+      window.location.reload();
+    });
     window.addEventListener("load", () => {
       navigator.serviceWorker
-        .register("/cardioasist/sw.js", { scope: "/cardioasist/" })
-        .then((reg) => reg.update().catch(() => {}))
+        .register("/cardioasist/sw.js", { scope: "/cardioasist/", updateViaCache: "none" })
+        .then((reg) => {
+          reg.update().catch(() => {});
+          document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible") reg.update().catch(() => {});
+          });
+        })
         .catch(() => {});
     });
   }

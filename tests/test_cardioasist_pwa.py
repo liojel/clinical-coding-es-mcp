@@ -202,13 +202,16 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             assert "noindex" in resp.headers.get("x-robots-tag", "")
             if path.endswith("sw.js"):
                 assert resp.headers.get("service-worker-allowed") == "/cardioasist/"
-                assert "cardioasist-shell-v4" in resp.text
-                assert "/cardioasist/clinical.js?v=4" in resp.text
+                assert "cardioasist-shell-v5" in resp.text
+                assert "/cardioasist/clinical.js?v=5" in resp.text
                 assert "/v1/cardioasist/" in resp.text
+                assert "no-store" in resp.headers.get("cache-control", "")
+                assert "max-age=0" in resp.headers.get("cache-control", "")
                 assert "/cardioasist/icon-192.png" in resp.text
                 assert "/cardioasist/icon-512.png" in resp.text
             if path.endswith(("app.js", "clinical.js", "styles.css")):
-                assert resp.headers.get("cache-control") == "no-cache"
+                assert "no-cache" in resp.headers.get("cache-control", "")
+                assert "max-age=0" in resp.headers.get("cache-control", "")
             if path.endswith("manifest.webmanifest"):
                 assert "application/manifest+json" in resp.headers.get("content-type", "")
                 manifest = json.loads(resp.text)
@@ -230,12 +233,21 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
                 assert resp.content[:8] == b"\x89PNG\r\n\x1a\n"
                 assert struct.unpack(">II", resp.content[16:24]) == (512, 512)
             if path == "/cardioasist/":
+                assert "no-store" in resp.headers.get("cache-control", "")
+                assert "max-age=0" in resp.headers.get("cache-control", "")
+                assert c.head(path).status_code == 200
                 assert 'id="install-btn" type="button" class="btn-install">Instalar<' in resp.text
-                assert "/cardioasist/app.js?v=4" in resp.text
-                assert "/cardioasist/clinical.js?v=4" in resp.text
-                assert "/cardioasist/styles.css?v=4" in resp.text
+                assert "/cardioasist/app.js?v=5" in resp.text
+                assert "/cardioasist/clinical.js?v=5" in resp.text
+                assert "/cardioasist/styles.css?v=5" in resp.text
+                assert 'data-tab="registry">Registro<' in resp.text
+                assert 'data-tab="stats">Stats<' in resp.text
+                assert 'id="clinical-gate-card"' in resp.text
                 assert 'href="/cardioasist/icon-192.png"' in resp.text
                 assert 'id="install-guide"' in resp.text
+            if path.endswith("app.js"):
+                assert "updateViaCache" in resp.text
+                assert "controllerchange" in resp.text
 
         assert c.get("/cardioasist/..%2F..%2F.env").status_code == 404
         assert c.get("/cardioasist/no-existe.js").status_code == 404

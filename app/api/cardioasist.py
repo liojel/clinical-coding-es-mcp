@@ -235,27 +235,30 @@ def _serve_asset(filename: str) -> FileResponse:
     if STATIC_DIR.resolve() not in target.parents or not target.is_file():
         raise AppError(code="NOT_FOUND", message="Recurso no encontrado.", status_code=404)
     headers = dict(PWA_SECURITY_HEADERS)
-    if filename == "sw.js":
-        headers["Service-Worker-Allowed"] = "/cardioasist/"
-        headers["Cache-Control"] = "no-cache"
-    elif filename in {"index.html", "manifest.webmanifest", "app.js", "clinical.js", "styles.css"}:
-        headers["Cache-Control"] = "no-cache"
+    if filename in {"index.html", "sw.js"}:
+        headers["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
+        headers["Pragma"] = "no-cache"
+        headers["Expires"] = "0"
+        if filename == "sw.js":
+            headers["Service-Worker-Allowed"] = "/cardioasist/"
+    elif filename in {"manifest.webmanifest", "app.js", "clinical.js", "styles.css"}:
+        headers["Cache-Control"] = "no-cache, must-revalidate, max-age=0"
     else:
         headers["Cache-Control"] = "public, max-age=86400"
     return FileResponse(path=str(target), media_type=media_type, headers=headers)
 
 
-@router.get("/cardioasist", include_in_schema=False)
+@router.api_route("/cardioasist", methods=["GET", "HEAD"], include_in_schema=False)
 async def cardioasist_redirect() -> RedirectResponse:
     return RedirectResponse(url="/cardioasist/", status_code=307)
 
 
-@router.get("/cardioasist/", include_in_schema=False)
+@router.api_route("/cardioasist/", methods=["GET", "HEAD"], include_in_schema=False)
 async def cardioasist_index() -> FileResponse:
     return _serve_asset("index.html")
 
 
-@router.get("/cardioasist/{asset:path}", include_in_schema=False)
+@router.api_route("/cardioasist/{asset:path}", methods=["GET", "HEAD"], include_in_schema=False)
 async def cardioasist_asset(asset: str) -> FileResponse:
     # Whitelist estricta: bloquea cualquier path traversal o archivo no declarado
     if "/" in asset or "\\" in asset or ".." in asset:

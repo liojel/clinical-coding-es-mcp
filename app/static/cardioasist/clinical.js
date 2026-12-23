@@ -333,7 +333,26 @@
     };
   }
 
+  function syncClinicalGateUi() {
+    const active = Boolean(clinState.active);
+    const gate = $("clinical-gate-card");
+    const statsGate = $("stats-gate-card");
+    const statsContent = $("stats-content");
+    if (gate) gate.hidden = active;
+    if (statsGate) statsGate.hidden = active;
+    if (statsContent) statsContent.hidden = !active;
+    if (!active) {
+      $("must-change-pwd-banner").hidden = true;
+      $("pwd-panel").hidden = true;
+      $("registry-list-pane").hidden = true;
+      $("case-editor-pane").hidden = true;
+    } else if ($("case-editor-pane").hidden) {
+      $("registry-list-pane").hidden = false;
+    }
+  }
+
   async function loadCases() {
+    syncClinicalGateUi();
     if (!clinState.active) return;
     $("cases-status").textContent = "Cargando casos...";
     const params = new URLSearchParams();
@@ -379,6 +398,7 @@
   }
 
   async function loadStats() {
+    syncClinicalGateUi();
     if (!clinState.active) return;
     const params = new URLSearchParams();
     if ($("stats-branch").value) params.set("branch", $("stats-branch").value);
@@ -488,7 +508,11 @@
       }
     },
     isActive: () => clinState.active,
+    syncClinicalGateUi,
     onEnter(user) {
+      clinState.active = true;
+      clinState.user = user;
+      syncClinicalGateUi();
       $("must-change-pwd-banner").hidden = !user.must_change_password;
       $("registry-list-pane").hidden = false;
       $("case-editor-pane").hidden = true;
@@ -497,6 +521,43 @@
     loadCases,
     loadStats,
   };
+
+  // Bindings gate clínico (visible desde sesión v1 sin cerrar sesión de referencia)
+  const gateForm = $("clinical-gate-form");
+  if (gateForm) {
+    gateForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const err = $("gate-login-error");
+      const btn = $("gate-login-btn");
+      err.hidden = true;
+      btn.disabled = true;
+      try {
+        const user = await window.CardioAsistClinical.login(
+          $("gate-username").value.trim(),
+          $("gate-password").value
+        );
+        $("gate-password").value = "";
+        syncClinicalGateUi();
+        if (window.CardioAsistApp && window.CardioAsistApp.onClinicalActivated) {
+          window.CardioAsistApp.onClinicalActivated(user);
+        }
+        toast("Registro CV activado");
+        loadCases();
+      } catch (e) {
+        err.textContent = e.message || "Credenciales inválidas.";
+        err.hidden = false;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+  const statsGoBtn = $("stats-go-login-btn");
+  if (statsGoBtn) {
+    statsGoBtn.addEventListener("click", () => {
+      const regBtn = document.querySelector('.nav-btn[data-tab="registry"]');
+      if (regBtn) regBtn.click();
+    });
+  }
 
   // Bindings UI clínica
   $("f-weight").addEventListener("input", calcBmi);

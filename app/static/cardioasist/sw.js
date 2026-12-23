@@ -1,14 +1,14 @@
 "use strict";
 
-const SHELL_CACHE = "cardioasist-shell-v4";
+const SHELL_CACHE = "cardioasist-shell-v5";
 const API_CACHE = "cardioasist-api-v1";
 const MAX_API_ENTRIES = 30;
 
 const SHELL_ASSETS = [
   "/cardioasist/",
-  "/cardioasist/styles.css?v=4",
-  "/cardioasist/clinical.js?v=4",
-  "/cardioasist/app.js?v=4",
+  "/cardioasist/styles.css?v=5",
+  "/cardioasist/clinical.js?v=5",
+  "/cardioasist/app.js?v=5",
   "/cardioasist/manifest.webmanifest",
   "/cardioasist/icon.svg",
   "/cardioasist/icon-192.png",
@@ -19,7 +19,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then((cache) => cache.addAll(SHELL_ASSETS.map((u) => new Request(u, { cache: "reload" }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -82,7 +82,7 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname.startsWith("/cardioasist/")) {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: "no-store" })
         .then(async (resp) => {
           if (resp.ok) {
             const clone = resp.clone();

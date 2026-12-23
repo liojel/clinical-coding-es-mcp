@@ -9,7 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="/cardioasist/icon.svg" />
   <link rel="icon" type="image/png" sizes="192x192" href="/cardioasist/icon-192.png" />
   <link rel="apple-touch-icon" sizes="192x192" href="/cardioasist/icon-192.png" />
-  <link rel="stylesheet" href="/cardioasist/styles.css?v=4" />
+  <link rel="stylesheet" href="/cardioasist/styles.css?v=5" />
   <title>CardioAsist</title>
 </head>
 <body>
@@ -86,8 +86,21 @@
     </div>
 
     <main class="content">
-      <!-- Vista Registro Quirúrgico CV (solo sesión clínica) -->
+      <!-- Vista Registro Quirúrgico CV -->
       <section id="view-registry" class="view" hidden>
+        <div id="clinical-gate-card" class="auth-card" hidden>
+          <h2>Acceso a Registro Quirúrgico CV</h2>
+          <p class="auth-copy">
+            Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o cargar casos con cifrado <strong>AES-256-GCM</strong>. No cierra tu sesión de referencia.
+          </p>
+          <form id="clinical-gate-form" class="login-stack" autocomplete="off">
+            <div><label for="gate-username">Usuario clínico</label><input id="gate-username" type="text" placeholder="dra.cardio" autocomplete="username" required /></div>
+            <div><label for="gate-password">Contraseña</label><input id="gate-password" type="password" placeholder="••••••••" autocomplete="current-password" required /></div>
+            <button id="gate-login-btn" type="submit" class="btn-primary">Activar Registro CV</button>
+          </form>
+          <p id="gate-login-error" class="error-text" hidden></p>
+        </div>
+
         <div id="must-change-pwd-banner" class="warn-strip" hidden>
           <span>Por seguridad, actualiza tu contraseña inicial.</span>
           <button id="open-pwd-btn" type="button" class="btn-secondary tiny">Cambiar</button>
@@ -337,28 +350,38 @@
         </div>
       </section>
 
-      <!-- Vista Estadísticas + Exportación Anonimizada (solo sesión clínica) -->
+      <!-- Vista Estadísticas + Exportación Anonimizada -->
       <section id="view-stats" class="view" hidden>
-        <div class="section-head">
-          <h2>Estadísticas Quirúrgicas</h2>
-          <button id="refresh-stats-btn" type="button" class="btn-secondary tiny">Actualizar</button>
+        <div id="stats-gate-card" class="auth-card" hidden>
+          <h2>Estadísticas Quirúrgicas CV</h2>
+          <p class="auth-copy">
+            Inicia sesión con tu cuenta clínica para consultar KPIs en tiempo real y exportar datasets <strong>100% anonimizados</strong> (.xlsx / .csv).
+          </p>
+          <button id="stats-go-login-btn" type="button" class="btn-primary">Iniciar sesión clínica</button>
         </div>
-        <div class="filter-grid">
-          <select id="stats-branch" aria-label="Rama estadísticas">
-            <option value="">Todas</option><option value="cardiac">Cardíaca</option><option value="vascular">Vascular</option>
-          </select>
-          <input id="stats-from" type="date" aria-label="Desde" />
-          <input id="stats-to" type="date" aria-label="Hasta" />
+
+        <div id="stats-content">
+          <div class="section-head">
+            <h2>Estadísticas Quirúrgicas</h2>
+            <button id="refresh-stats-btn" type="button" class="btn-secondary tiny">Actualizar</button>
+          </div>
+          <div class="filter-grid">
+            <select id="stats-branch" aria-label="Rama estadísticas">
+              <option value="">Todas</option><option value="cardiac">Cardíaca</option><option value="vascular">Vascular</option>
+            </select>
+            <input id="stats-from" type="date" aria-label="Desde" />
+            <input id="stats-to" type="date" aria-label="Hasta" />
+          </div>
+          <div class="action-row">
+            <button id="export-xlsx-btn" type="button" class="btn-primary">Exportar .xlsx Anonimizado</button>
+            <button id="export-zip-btn" type="button" class="btn-secondary">CSV + Diccionario (.zip)</button>
+            <button id="export-csv-btn" type="button" class="btn-ghost">Solo .csv</button>
+          </div>
+          <p class="muted tiny">Exportación 100% libre de nombre, historia, hospital y notas. Solo identificador <code>CV-YYYY-NNNN</code>.</p>
+          <div id="stats-kpis" class="kpi-grid"></div>
+          <div id="stats-complications" class="cond-box"></div>
+          <div id="stats-durations" class="cond-box"></div>
         </div>
-        <div class="action-row">
-          <button id="export-xlsx-btn" type="button" class="btn-primary">Exportar .xlsx Anonimizado</button>
-          <button id="export-zip-btn" type="button" class="btn-secondary">CSV + Diccionario (.zip)</button>
-          <button id="export-csv-btn" type="button" class="btn-ghost">Solo .csv</button>
-        </div>
-        <p class="muted tiny">Exportación 100% libre de nombre, historia, hospital y notas. Solo identificador <code>CV-YYYY-NNNN</code>.</p>
-        <div id="stats-kpis" class="kpi-grid"></div>
-        <div id="stats-complications" class="cond-box"></div>
-        <div id="stats-durations" class="cond-box"></div>
       </section>
 
       <!-- Vista Fármacos (CIMA) -->
@@ -420,9 +443,9 @@
       </section>
     </main>
 
-    <nav id="bottom-nav" class="bottom-nav" aria-label="Navegación principal">
-      <button type="button" class="nav-btn clin-only" data-tab="registry" hidden>Registro</button>
-      <button type="button" class="nav-btn clin-only" data-tab="stats" hidden>Stats</button>
+    <nav id="bottom-nav" class="bottom-nav nav-5" aria-label="Navegación principal">
+      <button type="button" class="nav-btn" data-tab="registry">Registro</button>
+      <button type="button" class="nav-btn" data-tab="stats">Stats</button>
       <button type="button" class="nav-btn active" data-tab="drugs">Fármacos</button>
       <button type="button" class="nav-btn" data-tab="codes">Códigos</button>
       <button type="button" class="nav-btn" data-tab="favs">Favoritos</button>
@@ -430,7 +453,7 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/cardioasist/clinical.js?v=4" defer></script>
-  <script src="/cardioasist/app.js?v=4" defer></script>
+  <script src="/cardioasist/clinical.js?v=5" defer></script>
+  <script src="/cardioasist/app.js?v=5" defer></script>
 </body>
 </html>
