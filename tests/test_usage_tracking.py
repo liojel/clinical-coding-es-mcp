@@ -39,9 +39,12 @@ class FakeUsageRepo:
                 "cache_hits": hits,
                 "cache_hit_rate": round(hits / reqs, 4) if reqs else 0.0,
                 "errors": errs,
+                "errors_4xx": errs,
+                "errors_5xx": 0,
                 "avg_latency_ms": 12.5 if reqs else 0.0,
             },
             "by_endpoint": [],
+            "by_channel": [],
             "by_client": [],
             "by_day": [],
         }
@@ -57,6 +60,8 @@ def test_normalize_usage_endpoint_strips_queries_and_ids() -> None:
         "/v1/medicamentos/search"
     )
     assert normalize_usage_endpoint("/mcp/") == "/mcp"
+    assert normalize_usage_endpoint("/mcp/", route_path="/") == "/mcp"
+    assert normalize_usage_endpoint("/mcp", route_path="/") == "/mcp"
     assert (
         normalize_usage_endpoint(
             "/v1/medicamentos/73300/ficha",

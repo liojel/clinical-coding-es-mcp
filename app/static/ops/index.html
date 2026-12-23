@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="referrer" content="no-referrer">
+  <title>Ops · Salud API &amp; MCP</title>
+  <link rel="stylesheet" href="/ops/styles.css">
+</head>
+<body>
+  <main id="login-view" class="login-shell">
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="brand-row">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1 id="login-title">Panel Ops</h1>
+          <p class="muted">salud.komodohosting.cloud · Uso interno</p>
+        </div>
+      </div>
+      <form id="login-form" class="stack-sm">
+        <label for="master-key-input">Llave maestra de administración</label>
+        <input
+          id="master-key-input"
+          name="api_key"
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Ingresa API_KEY maestra"
+          required
+        >
+        <button id="login-btn" type="submit" class="btn btn-primary">Entrar</button>
+      </form>
+      <p id="login-error" class="alert alert-error" role="alert" hidden></p>
+      <p class="hint">Sesión segura en cookie HttpOnly (12 h). Protección anti-fuerza bruta activa.</p>
+    </section>
+  </main>
+
+  <div id="dashboard-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1>Salud API · Ops</h1>
+          <p id="session-badge" class="muted">Sesión activa</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="segmented" role="group" aria-label="Ventana de tiempo">
+          <button type="button" class="seg-btn" data-days="1">Hoy</button>
+          <button type="button" class="seg-btn active" data-days="7">7d</button>
+          <button type="button" class="seg-btn" data-days="30">30d</button>
+        </div>
+        <button id="refresh-btn" type="button" class="btn btn-ghost">Actualizar</button>
+        <button id="logout-btn" type="button" class="btn btn-danger-ghost">Salir</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <p id="global-status" class="alert alert-error" role="alert" hidden></p>
+
+      <!-- 1. KPIs globales -->
+      <section class="panel" aria-labelledby="sec-kpi">
+        <div class="panel-head">
+          <h2 id="sec-kpi">KPIs globales</h2>
+          <span id="window-label" class="muted">Últimos 7 días</span>
+        </div>
+        <div class="kpi-grid">
+          <article class="kpi-card">
+            <span class="kpi-label">Requests</span>
+            <strong id="kpi-requests" class="kpi-value">—</strong>
+            <span id="kpi-hits-sub" class="kpi-sub">— hits</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">% Cache Hit</span>
+            <strong id="kpi-hit-rate" class="kpi-value">—</strong>
+            <span class="kpi-sub">Sobre tráfico total</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Latencia media</span>
+            <strong id="kpi-latency" class="kpi-value">—</strong>
+            <span class="kpi-sub">Milisegundos</span>
+          </article>
+          <article class="kpi-card kpi-warn">
+            <span class="kpi-label">Errores 4xx</span>
+            <strong id="kpi-4xx" class="kpi-value">—</strong>
+            <span class="kpi-sub">Auth / cuota / validación</span>
+          </article>
+          <article class="kpi-card kpi-danger">
+            <span class="kpi-label">Errores 5xx</span>
+            <strong id="kpi-5xx" class="kpi-value">—</strong>
+            <span class="kpi-sub">Servidor / upstream</span>
+          </article>
+        </div>
+        <div class="bars-wrap">
+          <h3 class="sub-title">Actividad por día</h3>
+          <div id="daily-bars" class="daily-bars"></div>
+        </div>
+      </section>
+
+      <!-- 2. Clientes y canales -->
+      <section class="panel" aria-labelledby="sec-channels">
+        <div class="panel-head">
+          <h2 id="sec-channels">Clientes y canales</h2>
+          <span class="muted">Desglose por client_channel y actividad</span>
+        </div>
+        <div id="channel-cards" class="channel-grid"></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Cliente / Actor</th>
+                <th>Canal</th>
+                <th>Plan</th>
+                <th>Requests</th>
+                <th>Cuota</th>
+                <th>Hit %</th>
+                <th>4xx / 5xx</th>
+                <th>Latencia</th>
+              </tr>
+            </thead>
+            <tbody id="clients-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3. Endpoints -->
+      <section class="panel" aria-labelledby="sec-endpoints">
+        <div class="panel-head">
+          <h2 id="sec-endpoints">Endpoints</h2>
+          <span class="muted">Tráfico, latencia y errores por ruta (/mcp normalizado)</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Ruta</th>
+                <th>Requests</th>
+                <th>Cache hits</th>
+                <th>Latencia media</th>
+                <th>4xx</th>
+                <th>5xx</th>
+              </tr>
+            </thead>
+            <tbody id="endpoints-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. Pagos y cachés -->
+      <div class="two-col">
+        <section class="panel" aria-labelledby="sec-orders">
+          <div class="panel-head">
+            <h2 id="sec-orders">Órdenes de pago</h2>
+            <span id="orders-window" class="muted">Últimos 30 días</span>
+          </div>
+          <div class="mini-kpis">
+            <div>
+              <span class="kpi-label">Total USD</span>
+              <strong id="orders-total-usd" class="mini-value">—</strong>
+            </div>
+            <div>
+              <span class="kpi-label">Órdenes</span>
+              <strong id="orders-count" class="mini-value">—</strong>
+            </div>
+          </div>
+          <div id="orders-networks" class="chip-row"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Red</th>
+                  <th>Plan</th>
+                  <th>USD</th>
+                  <th>Llave</th>
+                </tr>
+              </thead>
+              <tbody id="orders-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="sec-caches">
+          <div class="panel-head">
+            <h2 id="sec-caches">Cachés PostgreSQL</h2>
+            <span class="muted">CIMA + CIE-11</span>
+          </div>
+          <div id="cache-cards" class="stack-md"></div>
+        </section>
+      </div>
+
+      <!-- 5. Gestión de llaves -->
+      <section class="panel" aria-labelledby="sec-keys">
+        <div class="panel-head">
+          <h2 id="sec-keys">Gestión de llaves API</h2>
+          <div id="keys-summary-badges" class="chip-row"></div>
+        </div>
+
+        <form id="create-key-form" class="key-form">
+          <div class="field">
+            <label for="key-label">Etiqueta / Cliente</label>
+            <input id="key-label" type="text" minlength="2" maxlength="120" placeholder="Dr. Gómez / Cliente B2B" required>
+          </div>
+          <div class="field">
+            <label for="key-channel">Canal</label>
+            <select id="key-channel">
+              <option value="cardioasist_colleague">cardioasist_colleague</option>
+              <option value="internal">internal</option>
+              <option value="usdt_selfserve">usdt_selfserve</option>
+              <option value="rapidapi">rapidapi</option>
+              <option value="x402">x402</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="key-plan">Plan</label>
+            <select id="key-plan">
+              <option value="custom">custom</option>
+              <option value="pro">pro</option>
+              <option value="ultra">ultra</option>
+              <option value="mega">mega</option>
+            </select>
+          </div>
+          <div class="field field-num">
+            <label for="key-quota">Cuota / mes</label>
+            <input id="key-quota" type="number" min="1" max="1000000" value="3000" required>
+          </div>
+          <div class="field field-num">
+            <label for="key-days">Vigencia (días)</label>
+            <input id="key-days" type="number" min="1" max="3650" value="120" required>
+          </div>
+          <div class="field field-action">
+            <button id="create-key-btn" type="submit" class="btn btn-primary">Emitir llave</button>
+          </div>
+        </form>
+        <p id="keys-feedback" class="alert alert-error" role="alert" hidden></p>
+
+        <div class="filter-bar">
+          <select id="filter-channel" aria-label="Filtrar por canal">
+            <option value="">Todos los canales</option>
+            <option value="cardioasist_colleague">cardioasist_colleague</option>
+            <option value="usdt_selfserve">usdt_selfserve</option>
+            <option value="internal">internal</option>
+            <option value="rapidapi">rapidapi</option>
+            <option value="x402">x402</option>
+          </select>
+          <select id="filter-status" aria-label="Filtrar por estado">
+            <option value="">Todos los estados</option>
+            <option value="active">active</option>
+            <option value="quota_exceeded">quota_exceeded</option>
+            <option value="expired">expired</option>
+            <option value="revoked">revoked</option>
+          </select>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Cliente / Prefijo</th>
+                <th>Canal / Plan</th>
+                <th>Estado</th>
+                <th>Cuota</th>
+                <th>Vigencia</th>
+                <th>Último uso</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody id="keys-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: llave recién emitida (solo una vez) -->
+  <div id="new-key-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-key-title" hidden>
+    <div class="modal-card">
+      <h2 id="new-key-title">Llave emitida</h2>
+      <p class="alert alert-warn">Guárdala ahora: por seguridad solo se muestra esta vez y no se almacena en el navegador.</p>
+      <p id="new-key-meta" class="muted"></p>
+      <div class="secret-box">
+        <code id="new-key-value"></code>
+      </div>
+      <div class="modal-actions">
+        <button id="copy-key-btn" type="button" class="btn btn-primary">Copiar llave</button>
+        <button id="copy-invite-btn" type="button" class="btn btn-ghost" hidden>Copiar enlace CardioAsist</button>
+        <button id="close-new-key-btn" type="button" class="btn btn-ghost">Listo, ya la guardé</button>
+      </div>
+      <p id="copy-feedback" class="muted" hidden></p>
+    </div>
+  </div>
+
+  <!-- Modal: confirmar revocación -->
+  <div id="revoke-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="revoke-title" hidden>
+    <div class="modal-card">
+      <h2 id="revoke-title">Revocar llave API</h2>
+      <p>¿Confirmas que deseas desactivar inmediatamente esta llave? Las sesiones activas asociadas quedarán revocadas al instante.</p>
+      <p id="revoke-target-info" class="target-pill"></p>
+      <div class="modal-actions">
+        <button id="confirm-revoke-btn" type="button" class="btn btn-danger">Revocar ahora</button>
+        <button id="cancel-revoke-btn" type="button" class="btn btn-ghost">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/ops/app.js"></script>
+</body>
+</html>

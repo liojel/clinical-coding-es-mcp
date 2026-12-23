@@ -34,13 +34,17 @@ from app.repositories.loinc_repo import LoincRepository
 from app.repositories.usage_repo import UsageRepository, normalize_usage_endpoint
 from app.schemas import ErrorDetail, ErrorResponse
 from app.security import (
+    ADMIN_SESSION_COOKIE,
+    ADMIN_SESSION_COOKIE_PATH,
     CARDIOASIST_SESSION_COOKIE,
     ActiveDefenseGuard,
     get_real_client_ip,
     is_authorized_request,
     is_honey_token_path,
+    resolve_admin_session_secret,
     resolve_session_secret,
     sanitize_output_data,
+    verify_admin_session,
     verify_cardioasist_session,
 )
 from app.services.cima_service import CimaService
@@ -104,6 +108,8 @@ def create_app(
     defense_guard: ActiveDefenseGuard | None = None,
     billing_repo: Any | None = None,
     usage_repo: Any | None = None,
+    cima_cache_repo: Any | None = None,
+    icd11_cache_repo: Any | None = None,
     billing_http_client: Any | None = None,
 ) -> FastAPI:
     """Construye la aplicación FastAPI montando REST /v1, /cardioasist/, /pricing y /mcp."""
@@ -115,10 +121,13 @@ def create_app(
     cima_client: AempsCimaClient | None = None
     resolved_billing_repo = billing_repo
     resolved_usage_repo = usage_repo
+    resolved_cima_cache_repo = cima_cache_repo
+    resolved_icd11_cache_repo = icd11_cache_repo
 
     if coding_service is None:
         db_manager = DatabaseManager(cfg.database_url)
-        cache_repo = Icd11CacheRepository(db_manager.session_factory)
+        if resolved_icd11_cache_repo is None:
+            resolved_icd11_cache_repo = Icd11CacheRepository(db_manager.session_factory)
         if resolved_billing_repo is None:
             resolved_billing_repo = BillingRepository(db_manager.session_factory)
         if resolved_usage_repo is None:
@@ -132,7 +141,7 @@ def create_app(
             client_secret=cfg.who_icd11_client_secret,
             timeout_seconds=cfg.who_icd11_timeout_seconds,
             source=cfg.who_icd11_source,
-            cache_repo=cache_repo,
+            cache_repo=resolved_icd11_cache_repo,
             cache_ttl_hours=cfg.who_icd11_cache_ttl_hours,
         )
         coding_service = CodingService(
@@ -143,13 +152,12 @@ def create_app(
         )
 
     if cima_service is None:
-        cima_cache_repo = (
-            CimaCacheRepository(db_manager.session_factory) if db_manager is not None else None
-        )
+        if resolved_cima_cache_repo is None and db_manager is not None:
+            resolved_cima_cache_repo = CimaCacheRepository(db_manager.session_factory)
         cima_client = AempsCimaClient(
             base_url=cfg.cima_base_url,
             timeout_seconds=cfg.cima_timeout_seconds,
-            cache_repo=cima_cache_repo,
+            cache_repo=resolved_cima_cache_repo,
             ttl_search_hours=cfg.cima_cache_ttl_search_hours,
             ttl_detail_hours=cfg.cima_cache_ttl_detail_hours,
             ttl_ft_hours=cfg.cima_cache_ttl_ft_hours,
@@ -164,6 +172,10 @@ def create_app(
         whitelist_ips=cfg.parsed_whitelist_ips,
         telegram_bot_token=cfg.telegram_bot_token,
         admin_chat_id=cfg.admin_chat_id,
+        admin_login_max_attempts=cfg.admin_login_max_attempts,
+        admin_login_window_seconds=cfg.admin_login_window_seconds,
+        admin_login_lockout_seconds=cfg.admin_login_lockout_seconds,
+        admin_login_ban_threshold_24h=cfg.admin_login_ban_threshold_24h,
     )
 
     mcp_server = build_mcp_server(coding_service, cfg)
@@ -262,6 +274,8 @@ def create_app(
     app.state.defense_guard = guard
     app.state.billing_repo = resolved_billing_repo
     app.state.usage_repo = resolved_usage_repo
+    app.state.cima_cache_repo = resolved_cima_cache_repo
+    app.state.icd11_cache_repo = resolved_icd11_cache_repo
     app.state.billing_http_client = billing_http_client
 
     if cfg.parsed_cors_origins:
@@ -369,21 +383,53 @@ def create_app(
                     )
                 )
 
-        # Endpoints administrativos: exclusivamente API_KEY maestra
-        if request.method != "OPTIONS" and path.startswith("/v1/admin"):
+        # Endpoints administrativos: API_KEY maestra (header) o cookie kmd_admin_session
+        if path.startswith("/v1/admin"):
+            if path in {"/v1/admin/session", "/v1/admin/logout"} or request.method == "OPTIONS":
+                resp = await call_next(request)
+                resp.headers.setdefault("Cache-Control", "no-store")
+                resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow, noarchive")
+                return resp
+
             expected_master = cfg.api_key.strip()
             candidate_key = _extract_client_api_key(request)
-            if not expected_master or not candidate_key or not hmac.compare_digest(
-                candidate_key, expected_master
-            ):
-                return _error_response(
+            header_ok = bool(
+                expected_master
+                and candidate_key
+                and hmac.compare_digest(candidate_key, expected_master)
+            )
+            admin_cookie = request.cookies.get(ADMIN_SESSION_COOKIE)
+            cookie_ok = False
+            if not header_ok and admin_cookie and expected_master:
+                admin_secret = resolve_admin_session_secret(
+                    cfg.admin_session_secret, expected_master
+                )
+                cookie_ok = (
+                    verify_admin_session(admin_cookie, admin_secret, expected_master) is not None
+                )
+            if not header_ok and not cookie_ok:
+                err_resp = _error_response(
                     status_code=401,
                     code="UNAUTHORIZED",
-                    message="Se requiere la API_KEY maestra para endpoints administrativos.",
+                    message="Se requiere sesión administrativa o API_KEY maestra.",
                     notice=cfg.notice,
                 )
+                err_resp.headers["Cache-Control"] = "no-store"
+                err_resp.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+                if admin_cookie:
+                    err_resp.delete_cookie(
+                        key=ADMIN_SESSION_COOKIE,
+                        path=ADMIN_SESSION_COOKIE_PATH,
+                        httponly=True,
+                        secure=cfg.admin_cookie_secure,
+                        samesite="strict",
+                    )
+                return err_resp
             request.state.auth_verified = True
-            return await call_next(request)
+            resp = await call_next(request)
+            resp.headers.setdefault("Cache-Control", "no-store")
+            resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow, noarchive")
+            return resp
 
         needs_auth = (
             request.method != "OPTIONS"

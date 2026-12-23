@@ -15,6 +15,35 @@ from app.exceptions import AppError, DatabaseUnavailableError
 
 logger = logging.getLogger("clinical_coding_es.billing_repo")
 
+_ALLOWED_PLANS = frozenset({"custom", "pro", "ultra", "mega"})
+
+
+def _mask_wallet(wallet: str | None) -> str | None:
+    if not wallet:
+        return None
+    cleaned = wallet.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 12:
+        return f"{cleaned[:6]}...{cleaned[-4:]}"
+    return cleaned
+
+
+def _compute_key_status(
+    *,
+    is_active: bool,
+    expires_at: datetime,
+    requests_used: int,
+    monthly_quota: int,
+) -> str:
+    if not is_active:
+        return "revoked"
+    if expires_at.timestamp() <= datetime.now(expires_at.tzinfo).timestamp():
+        return "expired"
+    if requests_used >= monthly_quota:
+        return "quota_exceeded"
+    return "active"
+
 
 class BillingRepository:
     """Acceso 100% parametrizado a public.api_keys y public.payment_orders."""
@@ -280,13 +309,105 @@ class BillingRepository:
             logger.error("Error DB al emitir llave de colega: %s", type(exc).__name__)
             raise DatabaseUnavailableError() from exc
 
+    async def create_admin_api_key(
+        self,
+        *,
+        key_prefix: str,
+        key_hash: str,
+        client_label: str,
+        monthly_quota: int = 3000,
+        duration_days: int = 120,
+        client_channel: str = "cardioasist_colleague",
+        plan: str = "custom",
+        scopes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Emite una llave API nominativa desde el panel /ops/."""
+        norm_plan = (plan or "custom").strip().lower()
+        if norm_plan not in _ALLOWED_PLANS:
+            raise AppError(
+                code="INVALID_PARAMETER",
+                message="Plan inválido. Opciones: custom, pro, ultra, mega.",
+                status_code=400,
+            )
+        norm_scopes = scopes if scopes else ["clinical", "cima"]
+        sql = text(
+            """
+            INSERT INTO public.api_keys (
+                key_prefix, key_hash, plan, monthly_quota,
+                client_label, client_channel, scopes, expires_at
+            )
+            VALUES (
+                CAST(:key_prefix AS text),
+                CAST(:key_hash AS text),
+                CAST(:plan AS text),
+                CAST(:monthly_quota AS integer),
+                CAST(:client_label AS text),
+                CAST(:client_channel AS text),
+                CAST(:scopes AS jsonb),
+                now() + make_interval(days => :duration_days)
+            )
+            RETURNING id, key_prefix, plan, monthly_quota, requests_used, is_active,
+                      client_label, client_channel, scopes, created_at, expires_at
+            """
+        )
+        try:
+            async with self._session_factory() as session:
+                row = (
+                    await session.execute(
+                        sql,
+                        {
+                            "key_prefix": key_prefix,
+                            "key_hash": key_hash,
+                            "plan": norm_plan,
+                            "monthly_quota": max(1, int(monthly_quota)),
+                            "client_label": client_label.strip()[:120],
+                            "client_channel": client_channel.strip()[:60],
+                            "scopes": json.dumps(norm_scopes),
+                            "duration_days": max(1, int(duration_days)),
+                        },
+                    )
+                ).mappings().one()
+                await session.commit()
+                quota = int(row["monthly_quota"])
+                used = int(row["requests_used"])
+                raw_scopes = row["scopes"]
+                parsed_scopes = (
+                    json.loads(raw_scopes)
+                    if isinstance(raw_scopes, str)
+                    else list(raw_scopes or [])
+                )
+                return {
+                    "api_key_id": int(row["id"]),
+                    "key_prefix": row["key_prefix"],
+                    "plan": row["plan"],
+                    "monthly_quota": quota,
+                    "requests_used": used,
+                    "requests_remaining": max(0, quota - used),
+                    "is_active": bool(row["is_active"]),
+                    "status": _compute_key_status(
+                        is_active=bool(row["is_active"]),
+                        expires_at=row["expires_at"],
+                        requests_used=used,
+                        monthly_quota=quota,
+                    ),
+                    "client_label": row["client_label"],
+                    "client_channel": row["client_channel"],
+                    "scopes": parsed_scopes,
+                    "created_at": row["created_at"].isoformat(),
+                    "expires_at": row["expires_at"].isoformat(),
+                }
+        except SQLAlchemyError as exc:
+            logger.error("Error DB al emitir llave admin: %s", type(exc).__name__)
+            raise DatabaseUnavailableError() from exc
+
     async def list_api_keys(self, channel: str | None = None) -> list[dict[str, Any]]:
         """Lista metadatos seguros de llaves API (jamás incluye hashes completos)."""
         if channel:
             sql = text(
                 """
                 SELECT id, key_prefix, plan, monthly_quota, requests_used, is_active,
-                       client_label, client_channel, created_at, expires_at, last_used_at
+                       client_label, client_channel, scopes, payer_wallet,
+                       created_at, expires_at, last_used_at
                 FROM public.api_keys
                 WHERE client_channel = CAST(:channel AS text)
                 ORDER BY created_at DESC
@@ -297,7 +418,8 @@ class BillingRepository:
             sql = text(
                 """
                 SELECT id, key_prefix, plan, monthly_quota, requests_used, is_active,
-                       client_label, client_channel, created_at, expires_at, last_used_at
+                       client_label, client_channel, scopes, payer_wallet,
+                       created_at, expires_at, last_used_at
                 FROM public.api_keys
                 ORDER BY created_at DESC
                 """
@@ -306,23 +428,43 @@ class BillingRepository:
         try:
             async with self._session_factory() as session:
                 rows = (await session.execute(sql, params)).mappings().all()
-                return [
-                    {
-                        "api_key_id": int(r["id"]),
-                        "key_prefix": r["key_prefix"],
-                        "plan": r["plan"],
-                        "monthly_quota": int(r["monthly_quota"]),
-                        "requests_used": int(r["requests_used"]),
-                        "is_active": bool(r["is_active"]),
-                        "client_label": r["client_label"],
-                        "client_channel": r["client_channel"],
-                        "expires_at": r["expires_at"].isoformat(),
-                        "last_used_at": (
-                            r["last_used_at"].isoformat() if r["last_used_at"] else None
-                        ),
-                    }
-                    for r in rows
-                ]
+                items: list[dict[str, Any]] = []
+                for r in rows:
+                    quota = int(r["monthly_quota"])
+                    used = int(r["requests_used"])
+                    raw_scopes = r["scopes"]
+                    parsed_scopes = (
+                        json.loads(raw_scopes)
+                        if isinstance(raw_scopes, str)
+                        else list(raw_scopes or [])
+                    )
+                    items.append(
+                        {
+                            "api_key_id": int(r["id"]),
+                            "key_prefix": r["key_prefix"],
+                            "plan": r["plan"],
+                            "monthly_quota": quota,
+                            "requests_used": used,
+                            "requests_remaining": max(0, quota - used),
+                            "is_active": bool(r["is_active"]),
+                            "status": _compute_key_status(
+                                is_active=bool(r["is_active"]),
+                                expires_at=r["expires_at"],
+                                requests_used=used,
+                                monthly_quota=quota,
+                            ),
+                            "client_label": r["client_label"],
+                            "client_channel": r["client_channel"],
+                            "scopes": parsed_scopes,
+                            "payer_wallet_masked": _mask_wallet(r["payer_wallet"]),
+                            "created_at": r["created_at"].isoformat(),
+                            "expires_at": r["expires_at"].isoformat(),
+                            "last_used_at": (
+                                r["last_used_at"].isoformat() if r["last_used_at"] else None
+                            ),
+                        }
+                    )
+                return items
         except SQLAlchemyError as exc:
             logger.error("Error DB al listar api_keys: %s", type(exc).__name__)
             raise DatabaseUnavailableError() from exc
@@ -523,3 +665,94 @@ class BillingRepository:
                 await session.commit()
         except SQLAlchemyError as exc:
             logger.warning("No se pudo registrar auditoría x402: %s", type(exc).__name__)
+
+    async def get_payment_orders_summary(
+        self,
+        *,
+        days: int = 30,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Resumen agregado y listado reciente de public.payment_orders (sin PII innecesaria)."""
+        window = max(1, min(365, int(days)))
+        safe_limit = max(1, min(200, int(limit)))
+        params = {"days_offset": window - 1}
+
+        sql_totals = text(
+            """
+            SELECT COUNT(*) AS order_count,
+                   COALESCE(SUM(amount_usd), 0) AS total_amount_usd
+            FROM public.payment_orders
+            WHERE created_at >= CURRENT_DATE - make_interval(days => :days_offset)
+            """
+        )
+        sql_by_network = text(
+            """
+            SELECT network,
+                   COUNT(*) AS order_count,
+                   COALESCE(SUM(amount_usd), 0) AS total_amount_usd
+            FROM public.payment_orders
+            WHERE created_at >= CURRENT_DATE - make_interval(days => :days_offset)
+            GROUP BY network
+            ORDER BY total_amount_usd DESC, network ASC
+            """
+        )
+        sql_recent = text(
+            """
+            SELECT o.id,
+                   o.tx_hash,
+                   o.network,
+                   o.plan,
+                   o.amount_usd,
+                   o.payer_wallet,
+                   o.api_key_id,
+                   k.key_prefix,
+                   k.client_label,
+                   o.created_at
+            FROM public.payment_orders o
+            LEFT JOIN public.api_keys k ON k.id = o.api_key_id
+            WHERE o.created_at >= CURRENT_DATE - make_interval(days => :days_offset)
+            ORDER BY o.created_at DESC
+            LIMIT :limit
+            """
+        )
+        try:
+            async with self._session_factory() as session:
+                tot = (await session.execute(sql_totals, params)).mappings().one()
+                net_rows = (await session.execute(sql_by_network, params)).mappings().all()
+                recent_rows = (
+                    await session.execute(sql_recent, {**params, "limit": safe_limit})
+                ).mappings().all()
+        except SQLAlchemyError as exc:
+            logger.error("Error DB al consultar resumen de órdenes: %s", type(exc).__name__)
+            raise DatabaseUnavailableError() from exc
+
+        return {
+            "window_days": window,
+            "totals": {
+                "order_count": int(tot["order_count"] or 0),
+                "total_amount_usd": round(float(tot["total_amount_usd"] or 0), 6),
+            },
+            "by_network": [
+                {
+                    "network": r["network"],
+                    "order_count": int(r["order_count"] or 0),
+                    "total_amount_usd": round(float(r["total_amount_usd"] or 0), 6),
+                }
+                for r in net_rows
+            ],
+            "recent_orders": [
+                {
+                    "id": int(r["id"]),
+                    "tx_hash": r["tx_hash"],
+                    "network": r["network"],
+                    "plan": r["plan"],
+                    "amount_usd": round(float(r["amount_usd"]), 6),
+                    "payer_wallet_masked": _mask_wallet(r["payer_wallet"]),
+                    "api_key_id": int(r["api_key_id"]) if r["api_key_id"] is not None else None,
+                    "key_prefix": r["key_prefix"],
+                    "client_label": r["client_label"],
+                    "created_at": r["created_at"].isoformat(),
+                }
+                for r in recent_rows
+            ],
+        }

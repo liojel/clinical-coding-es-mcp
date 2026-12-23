@@ -22,9 +22,18 @@ _VALID_ACTORS = frozenset(
 
 def normalize_usage_endpoint(path: str, route_path: str | None = None) -> str:
     """Normaliza la ruta para analítica diaria garantizando cero query strings ni IDs crudos."""
-    candidate = (route_path or path or "/").split("?", 1)[0].strip()
-    if not candidate.startswith("/"):
-        candidate = "/" + candidate
+    raw_path = (path or "/").split("?", 1)[0].strip()
+    if not raw_path.startswith("/"):
+        raw_path = "/" + raw_path
+    # Priorizar path.startswith("/mcp") porque app.mount("/mcp", ...) reporta route_path="/"
+    if raw_path.startswith("/mcp"):
+        return "/mcp"
+
+    clean_route = (route_path or "").split("?", 1)[0].strip()
+    if clean_route and not clean_route.startswith("/"):
+        clean_route = "/" + clean_route
+
+    candidate = clean_route if (clean_route and clean_route != "/") else raw_path
     if candidate.startswith("/mcp"):
         return "/mcp"
     if candidate.startswith("/v1/medicamentos/") and not candidate.startswith(
@@ -119,7 +128,7 @@ class UsageRepository:
             )
 
     async def get_summary(self, days: int = 7) -> dict[str, Any]:
-        """Devuelve uso agregado de los últimos N días por total, endpoint, cliente y día."""
+        """Devuelve uso agregado de los últimos N días por total, endpoint, canal, cliente y día."""
         window = max(1, min(90, int(days)))
         params = {"days_offset": window - 1}
 
@@ -128,6 +137,12 @@ class UsageRepository:
             SELECT COALESCE(SUM(request_count), 0) AS requests,
                    COALESCE(SUM(cache_hits), 0) AS cache_hits,
                    COALESCE(SUM(error_count), 0) AS errors,
+                   COALESCE(
+                       SUM(CASE WHEN status_class = '4xx' THEN request_count ELSE 0 END), 0
+                   ) AS errors_4xx,
+                   COALESCE(
+                       SUM(CASE WHEN status_class = '5xx' THEN request_count ELSE 0 END), 0
+                   ) AS errors_5xx,
                    COALESCE(SUM(total_latency_ms), 0) AS total_latency_ms
             FROM public.api_usage_daily
             WHERE usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
@@ -139,11 +154,38 @@ class UsageRepository:
                    SUM(request_count) AS requests,
                    SUM(cache_hits) AS cache_hits,
                    SUM(error_count) AS errors,
+                   SUM(CASE WHEN status_class = '4xx' THEN request_count ELSE 0 END) AS errors_4xx,
+                   SUM(CASE WHEN status_class = '5xx' THEN request_count ELSE 0 END) AS errors_5xx,
                    SUM(total_latency_ms) AS total_latency_ms
             FROM public.api_usage_daily
             WHERE usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
             GROUP BY endpoint
             ORDER BY requests DESC, endpoint ASC
+            """
+        )
+        sql_by_channel = text(
+            """
+            SELECT
+                CASE
+                    WHEN k.client_channel IS NOT NULL AND k.client_channel <> ''
+                        THEN k.client_channel
+                    WHEN u.actor_type = 'x402' THEN 'x402'
+                    WHEN u.actor_type = 'rapidapi' THEN 'rapidapi'
+                    WHEN u.actor_type = 'master' THEN 'internal'
+                    WHEN u.actor_type = 'cardioasist_session' THEN 'cardioasist_colleague'
+                    ELSE u.actor_type
+                END AS channel,
+                SUM(u.request_count) AS requests,
+                SUM(u.cache_hits) AS cache_hits,
+                SUM(u.error_count) AS errors,
+                SUM(CASE WHEN u.status_class = '4xx' THEN u.request_count ELSE 0 END) AS errors_4xx,
+                SUM(CASE WHEN u.status_class = '5xx' THEN u.request_count ELSE 0 END) AS errors_5xx,
+                SUM(u.total_latency_ms) AS total_latency_ms
+            FROM public.api_usage_daily u
+            LEFT JOIN public.api_keys k ON k.id = u.api_key_id
+            WHERE u.usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
+            GROUP BY 1
+            ORDER BY requests DESC, channel ASC
             """
         )
         sql_by_client = text(
@@ -154,15 +196,24 @@ class UsageRepository:
                    k.client_label,
                    k.client_channel,
                    k.plan,
+                   k.monthly_quota,
+                   k.requests_used,
+                   k.is_active,
+                   k.expires_at,
                    SUM(u.request_count) AS requests,
                    SUM(u.cache_hits) AS cache_hits,
                    SUM(u.error_count) AS errors,
+                   SUM(CASE WHEN u.status_class = '4xx' THEN u.request_count ELSE 0 END)
+                       AS errors_4xx,
+                   SUM(CASE WHEN u.status_class = '5xx' THEN u.request_count ELSE 0 END)
+                       AS errors_5xx,
                    SUM(u.total_latency_ms) AS total_latency_ms
             FROM public.api_usage_daily u
             LEFT JOIN public.api_keys k ON k.id = u.api_key_id
             WHERE u.usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
             GROUP BY u.actor_type, u.api_key_id, k.key_prefix,
-                     k.client_label, k.client_channel, k.plan
+                     k.client_label, k.client_channel, k.plan,
+                     k.monthly_quota, k.requests_used, k.is_active, k.expires_at
             ORDER BY requests DESC, u.actor_type ASC
             """
         )
@@ -171,7 +222,9 @@ class UsageRepository:
             SELECT usage_date::text AS date,
                    SUM(request_count) AS requests,
                    SUM(cache_hits) AS cache_hits,
-                   SUM(error_count) AS errors
+                   SUM(error_count) AS errors,
+                   SUM(CASE WHEN status_class = '4xx' THEN request_count ELSE 0 END) AS errors_4xx,
+                   SUM(CASE WHEN status_class = '5xx' THEN request_count ELSE 0 END) AS errors_5xx
             FROM public.api_usage_daily
             WHERE usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
             GROUP BY usage_date
@@ -183,6 +236,7 @@ class UsageRepository:
             async with self._session_factory() as session:
                 tot = (await session.execute(sql_totals, params)).mappings().one()
                 ep_rows = (await session.execute(sql_by_endpoint, params)).mappings().all()
+                ch_rows = (await session.execute(sql_by_channel, params)).mappings().all()
                 cl_rows = (await session.execute(sql_by_client, params)).mappings().all()
                 day_rows = (await session.execute(sql_by_day, params)).mappings().all()
         except SQLAlchemyError as exc:
@@ -192,6 +246,8 @@ class UsageRepository:
         total_reqs = int(tot["requests"] or 0)
         total_hits = int(tot["cache_hits"] or 0)
         total_errs = int(tot["errors"] or 0)
+        total_4xx = int(tot["errors_4xx"] or 0)
+        total_5xx = int(tot["errors_5xx"] or 0)
         total_lat = int(tot["total_latency_ms"] or 0)
 
         return {
@@ -201,6 +257,8 @@ class UsageRepository:
                 "cache_hits": total_hits,
                 "cache_hit_rate": round(total_hits / total_reqs, 4) if total_reqs else 0.0,
                 "errors": total_errs,
+                "errors_4xx": total_4xx,
+                "errors_5xx": total_5xx,
                 "avg_latency_ms": round(total_lat / total_reqs, 2) if total_reqs else 0.0,
             },
             "by_endpoint": [
@@ -209,6 +267,8 @@ class UsageRepository:
                     "requests": int(r["requests"]),
                     "cache_hits": int(r["cache_hits"]),
                     "errors": int(r["errors"]),
+                    "errors_4xx": int(r["errors_4xx"]),
+                    "errors_5xx": int(r["errors_5xx"]),
                     "avg_latency_ms": (
                         round(int(r["total_latency_ms"]) / int(r["requests"]), 2)
                         if int(r["requests"])
@@ -216,6 +276,27 @@ class UsageRepository:
                     ),
                 }
                 for r in ep_rows
+            ],
+            "by_channel": [
+                {
+                    "channel": r["channel"],
+                    "requests": int(r["requests"]),
+                    "cache_hits": int(r["cache_hits"]),
+                    "cache_hit_rate": (
+                        round(int(r["cache_hits"]) / int(r["requests"]), 4)
+                        if int(r["requests"])
+                        else 0.0
+                    ),
+                    "errors": int(r["errors"]),
+                    "errors_4xx": int(r["errors_4xx"]),
+                    "errors_5xx": int(r["errors_5xx"]),
+                    "avg_latency_ms": (
+                        round(int(r["total_latency_ms"]) / int(r["requests"]), 2)
+                        if int(r["requests"])
+                        else 0.0
+                    ),
+                }
+                for r in ch_rows
             ],
             "by_client": [
                 {
@@ -225,9 +306,23 @@ class UsageRepository:
                     "client_label": r["client_label"],
                     "client_channel": r["client_channel"],
                     "plan": r["plan"],
+                    "monthly_quota": (
+                        int(r["monthly_quota"]) if r["monthly_quota"] is not None else None
+                    ),
+                    "requests_used": (
+                        int(r["requests_used"]) if r["requests_used"] is not None else None
+                    ),
+                    "is_active": (
+                        bool(r["is_active"]) if r["is_active"] is not None else None
+                    ),
+                    "expires_at": (
+                        r["expires_at"].isoformat() if r["expires_at"] is not None else None
+                    ),
                     "requests": int(r["requests"]),
                     "cache_hits": int(r["cache_hits"]),
                     "errors": int(r["errors"]),
+                    "errors_4xx": int(r["errors_4xx"]),
+                    "errors_5xx": int(r["errors_5xx"]),
                     "avg_latency_ms": (
                         round(int(r["total_latency_ms"]) / int(r["requests"]), 2)
                         if int(r["requests"])
@@ -242,6 +337,8 @@ class UsageRepository:
                     "requests": int(r["requests"]),
                     "cache_hits": int(r["cache_hits"]),
                     "errors": int(r["errors"]),
+                    "errors_4xx": int(r["errors_4xx"]),
+                    "errors_5xx": int(r["errors_5xx"]),
                 }
                 for r in day_rows
             ],

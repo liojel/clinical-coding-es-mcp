@@ -10,6 +10,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.exceptions import DatabaseUnavailableError
+
 logger = logging.getLogger("clinical_coding_es.icd11_cache")
 
 
@@ -104,3 +106,65 @@ class Icd11CacheRepository:
                 return int(result.rowcount or 0)
         except SQLAlchemyError:
             return 0
+
+    async def get_stats(self) -> dict[str, Any]:
+        """Devuelve estadísticas de ocupación y vigencia de public.icd11_cache."""
+        sql_totals = text(
+            """
+            SELECT COUNT(*) AS total_rows,
+                   COUNT(*) FILTER (WHERE expires_at > now()) AS valid_rows,
+                   COUNT(*) FILTER (WHERE expires_at <= now()) AS expired_rows,
+                   COALESCE(SUM(pg_column_size(payload)), 0) AS payload_bytes,
+                   pg_total_relation_size('public.icd11_cache') AS table_bytes,
+                   MIN(created_at) AS oldest_created_at,
+                   MAX(created_at) AS newest_created_at
+            FROM public.icd11_cache
+            """
+        )
+        sql_by_op = text(
+            """
+            SELECT operation,
+                   COUNT(*) AS total_rows,
+                   COUNT(*) FILTER (WHERE expires_at > now()) AS valid_rows,
+                   COUNT(*) FILTER (WHERE expires_at <= now()) AS expired_rows
+            FROM public.icd11_cache
+            GROUP BY operation
+            ORDER BY total_rows DESC, operation ASC
+            """
+        )
+        try:
+            async with self._session_factory() as session:
+                tot = (await session.execute(sql_totals)).mappings().one()
+                ops = (await session.execute(sql_by_op)).mappings().all()
+        except SQLAlchemyError as exc:
+            logger.warning("Error DB al consultar stats de icd11_cache (%s).", type(exc).__name__)
+            raise DatabaseUnavailableError() from exc
+
+        return {
+            "available": True,
+            "table": "public.icd11_cache",
+            "total_rows": int(tot["total_rows"] or 0),
+            "valid_rows": int(tot["valid_rows"] or 0),
+            "expired_rows": int(tot["expired_rows"] or 0),
+            "payload_bytes": int(tot["payload_bytes"] or 0),
+            "table_bytes": int(tot["table_bytes"] or 0),
+            "oldest_created_at": (
+                tot["oldest_created_at"].isoformat()
+                if tot["oldest_created_at"] is not None
+                else None
+            ),
+            "newest_created_at": (
+                tot["newest_created_at"].isoformat()
+                if tot["newest_created_at"] is not None
+                else None
+            ),
+            "by_operation": [
+                {
+                    "operation": r["operation"],
+                    "total_rows": int(r["total_rows"] or 0),
+                    "valid_rows": int(r["valid_rows"] or 0),
+                    "expired_rows": int(r["expired_rows"] or 0),
+                }
+                for r in ops
+            ],
+        }

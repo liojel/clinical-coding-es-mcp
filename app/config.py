@@ -81,6 +81,15 @@ class Settings(BaseSettings):
     cardioasist_session_ttl_seconds: int = 2592000
     cardioasist_cookie_secure: bool = True
 
+    # Sesión segura Panel Admin /ops/ (cookie HttpOnly independiente + anti-bruteforce)
+    admin_session_secret: str = ""
+    admin_session_ttl_seconds: int = 43200
+    admin_cookie_secure: bool = True
+    admin_login_max_attempts: int = 5
+    admin_login_window_seconds: int = 900
+    admin_login_lockout_seconds: int = 1800
+    admin_login_ban_threshold_24h: int = 15
+
     # Monetización soberana 100% sin PayPal (USDT BEP-20 + DePay + x402 USDC Base)
     public_base_url: str = "https://salud.komodohosting.cloud"
     pay_usdt_bsc_wallet: str = ""

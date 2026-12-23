@@ -290,6 +290,88 @@ def verify_cardioasist_session(token: str | None, secret: str) -> dict[str, Any]
     return {"api_key_id": kid, "exp": exp}
 
 
+ADMIN_SESSION_COOKIE = "kmd_admin_session"
+ADMIN_SESSION_COOKIE_PATH = "/v1/admin"
+
+
+def resolve_admin_session_secret(admin_session_secret: str, fallback_api_key: str = "") -> str:
+    """Devuelve el secreto HMAC aislado para cookies admin (sin exponer API_KEY)."""
+    explicit = (admin_session_secret or "").strip()
+    if explicit:
+        return explicit
+    fallback = (fallback_api_key or "").strip()
+    if fallback:
+        return hashlib.sha256(f"komodo-admin-session:{fallback}".encode()).hexdigest()
+    return ""
+
+
+def _master_key_fingerprint(master_api_key: str, secret: str) -> str:
+    return hmac.new(
+        secret.encode("utf-8"),
+        f"master-fp:{master_api_key.strip()}".encode(),
+        hashlib.sha256,
+    ).hexdigest()[:16]
+
+
+def sign_admin_session(
+    master_api_key: str,
+    secret: str,
+    ttl_seconds: int = 43200,
+) -> tuple[str, int]:
+    """Firma cookie admin (role, fp, iat, exp) con HMAC-SHA256. Retorna (token, exp)."""
+    now = int(time.time())
+    bounded_ttl = max(300, min(86400, int(ttl_seconds)))
+    exp = now + bounded_ttl
+    fp = _master_key_fingerprint(master_api_key, secret)
+    payload_bytes = json.dumps(
+        {"role": "admin", "fp": fp, "iat": now, "exp": exp},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    payload_b64 = _b64url_encode(payload_bytes)
+    sig_hex = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload_b64}.{sig_hex}", exp
+
+
+def verify_admin_session(
+    token: str | None,
+    secret: str,
+    expected_master_api_key: str,
+) -> dict[str, Any] | None:
+    """Verifica firma HMAC-SHA256, expiración y huella de API_KEY maestra."""
+    if not token or not secret or not (expected_master_api_key or "").strip():
+        return None
+    parts = token.strip().split(".")
+    if len(parts) != 2:
+        return None
+    payload_b64, sig_hex = parts
+    expected_sig = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(sig_hex, expected_sig):
+        return None
+    try:
+        data = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        role = str(data["role"])
+        fp = str(data["fp"])
+        iat = int(data["iat"])
+        exp = int(data["exp"])
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return None
+    if role != "admin" or exp <= int(time.time()):
+        return None
+    expected_fp = _master_key_fingerprint(expected_master_api_key, secret)
+    if not hmac.compare_digest(fp, expected_fp):
+        return None
+    return {"role": "admin", "iat": iat, "exp": exp}
+
+
 AlertSender = Callable[[str], Any]
 
 
@@ -308,6 +390,10 @@ class ActiveDefenseGuard:
         admin_chat_id: str = "",
         alert_cooldown_seconds: int = 900,
         alert_sender: AlertSender | None = None,
+        admin_login_max_attempts: int = 5,
+        admin_login_window_seconds: int = 900,
+        admin_login_lockout_seconds: int = 1800,
+        admin_login_ban_threshold_24h: int = 15,
     ) -> None:
         self.rate_limit_per_min = max(1, rate_limit_per_min)
         self.rate_limit_per_day = max(1, rate_limit_per_day)
@@ -318,12 +404,21 @@ class ActiveDefenseGuard:
         self.admin_chat_id = admin_chat_id.strip()
         self.alert_cooldown_seconds = max(0, alert_cooldown_seconds)
         self._alert_sender = alert_sender
+        self.admin_login_max_attempts = max(1, int(admin_login_max_attempts))
+        self.admin_login_window_seconds = max(60, int(admin_login_window_seconds))
+        self.admin_login_lockout_seconds = max(60, int(admin_login_lockout_seconds))
+        self.admin_login_ban_threshold_24h = max(
+            self.admin_login_max_attempts, int(admin_login_ban_threshold_24h)
+        )
 
         self._lock = threading.Lock()
         self._bans: dict[str, float] = {}
         self._buckets_min: dict[str, deque[float]] = {}
         self._buckets_day: dict[str, deque[float]] = {}
         self._alert_cooldowns: dict[str, float] = {}
+        self._admin_failures: dict[str, deque[float]] = {}
+        self._admin_failures_24h: dict[str, deque[float]] = {}
+        self._admin_lockouts: dict[str, float] = {}
 
     def is_whitelisted(self, ip: str) -> bool:
         return is_whitelisted_ip(ip, self.whitelist_ips)
@@ -389,6 +484,65 @@ class ActiveDefenseGuard:
             b_min.append(now)
             b_day.append(now)
         return True, ""
+
+    def check_admin_login_allowed(self, ip: str) -> tuple[bool, int]:
+        """Verifica si una IP no está bajo bloqueo temporal de login admin."""
+        now = time.time()
+        with self._lock:
+            expires_at = self._admin_lockouts.get(ip)
+            if expires_at is None:
+                return True, 0
+            if expires_at <= now:
+                self._admin_lockouts.pop(ip, None)
+                return True, 0
+            return False, max(1, int(expires_at - now))
+
+    def record_admin_login_failure(self, ip: str) -> tuple[bool, int, bool]:
+        """Registra un fallo de login admin; devuelve (locked_now, retry_after, escalated_ban)."""
+        now = time.time()
+        cutoff_win = now - float(self.admin_login_window_seconds)
+        cutoff_24h = now - 86400.0
+        locked_now = False
+        retry_after = 0
+        escalated_ban = False
+        should_ban = False
+
+        with self._lock:
+            if ip not in self._admin_failures:
+                self._prune_dict_if_needed(self._admin_failures)
+            if ip not in self._admin_failures_24h:
+                self._prune_dict_if_needed(self._admin_failures_24h)
+
+            f_win = self._admin_failures.setdefault(ip, deque())
+            while f_win and f_win[0] < cutoff_win:
+                f_win.popleft()
+            f_win.append(now)
+
+            f_day = self._admin_failures_24h.setdefault(ip, deque())
+            while f_day and f_day[0] < cutoff_24h:
+                f_day.popleft()
+            f_day.append(now)
+
+            if len(f_win) >= self.admin_login_max_attempts:
+                self._prune_dict_if_needed(self._admin_lockouts)
+                self._admin_lockouts[ip] = now + float(self.admin_login_lockout_seconds)
+                f_win.clear()
+                locked_now = True
+                retry_after = int(self.admin_login_lockout_seconds)
+
+            if len(f_day) >= self.admin_login_ban_threshold_24h:
+                should_ban = True
+
+        if should_ban and not self.is_whitelisted(ip):
+            escalated_ban = self.ban_ip(ip, reason="admin-bruteforce")
+
+        return locked_now, retry_after, escalated_ban
+
+    def clear_admin_login_failures(self, ip: str) -> None:
+        """Limpia fallos recientes y bloqueo temporal de login admin tras éxito."""
+        with self._lock:
+            self._admin_failures.pop(ip, None)
+            self._admin_lockouts.pop(ip, None)
 
     def should_send_alert(self, ip: str) -> bool:
         now = time.time()
