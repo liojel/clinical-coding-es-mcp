@@ -23,7 +23,99 @@
     active: false,
     user: null,
     editingCode: null,
+    resetToken: "",
+    cycle: "annual",
+    plansCatalog: null,
+    pmInfo: null,
   };
+
+  function planLabel(tier) {
+    return ({
+      founder_courtesy: "Cortesía Fundador",
+      trial: "Prueba",
+      early_adopter: "Early Adopter",
+      pro: "Pro",
+      resident: "Residente",
+    })[tier] || tier;
+  }
+
+  function syncPlanUi() {
+    const ent = (clinState.user && clinState.user.entitlements) || null;
+    const strip = $("plan-strip");
+    const banner = $("upgrade-banner");
+    if (!clinState.active || !ent) {
+      if (strip) strip.hidden = true;
+      if (banner) banner.hidden = true;
+      return;
+    }
+    const isTrial = ent.plan_tier === "trial";
+    const info = isTrial
+      ? `${planLabel(ent.plan_tier)} · ${ent.case_count}/${ent.case_limit} casos · ${ent.trial_days_remaining ?? 0}d`
+      : ent.is_founder
+        ? `${planLabel(ent.plan_tier)} · Ilimitado vitalicio`
+        : `${planLabel(ent.plan_tier)} · ${ent.case_count} casos`;
+    if (strip) {
+      strip.hidden = false;
+      $("plan-strip-text").textContent = info;
+      $("open-upgrade-btn").hidden = Boolean(ent.is_founder);
+    }
+    if (banner) {
+      const blocked = !ent.can_create_case && !ent.is_founder;
+      banner.hidden = !blocked;
+      if (blocked) {
+        $("upgrade-banner-text").textContent = ent.block_reason === "TRIAL_CASE_LIMIT"
+          ? "Límite de 5 casos alcanzado. Tus casos siguen accesibles; actualiza para cargar más."
+          : "Periodo vencido. Tus casos siguen accesibles; renueva para crear nuevos.";
+      }
+    }
+    const sciLock = !ent.can_scientific_export;
+    $("export-xlsx-btn").textContent = sciLock ? "Exportar .xlsx (Plan Pro)" : "Exportar .xlsx Anonimizado";
+    $("export-zip-btn").textContent = sciLock ? "CSV + Diccionario (Plan Pro)" : "CSV + Diccionario (.zip)";
+    const note = $("stats-plan-note");
+    if (note) {
+      note.textContent = sciLock
+        ? "En Prueba puedes descargar respaldo plano .csv/.json (Zero Lock-In). Para .xlsx/.zip científico y O/E actualiza tu plan."
+        : "Exportación 100% libre de nombre, historia, hospital y notas. Solo identificador CV-YYYY-NNNN.";
+    }
+  }
+
+  async function openUpgradePanel() {
+    $("upgrade-panel").hidden = false;
+    $("upgrade-feedback").hidden = true;
+    try {
+      const [cat, pm] = await Promise.all([
+        clinFetch("/v1/cardioasist/subscription/plans"),
+        clinFetch("/v1/cardioasist/subscription/pago-movil/info"),
+      ]);
+      clinState.plansCatalog = cat;
+      clinState.pmInfo = pm;
+      $("upgrade-meta").textContent = `Early Adopter: ${cat.early_adopter_remaining}/${cat.early_adopter_max} cupos disp. · BDV / USDC / USDT`;
+      renderCheckoutInfo();
+    } catch (err) {
+      $("upgrade-feedback").textContent = err.message;
+      $("upgrade-feedback").hidden = false;
+    }
+  }
+
+  function renderCheckoutInfo() {
+    const cyc = clinState.cycle;
+    const tier = $("upg-plan").value;
+    const pm = clinState.pmInfo;
+    if (pm && pm.bcv_usd_rate > 0 && pm.amounts_ves && pm.amounts_ves[tier]) {
+      const ves = pm.amounts_ves[tier][cyc];
+      $("pm-info-box").textContent = `BDV ${pm.banco} · CI ${pm.cedula} · Tel ${pm.telefono} · Tasa BCV: ${pm.bcv_usd_rate} · Monto: Bs. ${ves}`;
+    } else {
+      $("pm-info-box").textContent = "BDV 0102 · CI V-10.307.503 · Tel 0424-9172266 (tasa BCV no disp.)";
+    }
+    const cat = clinState.plansCatalog;
+    const tok = $("crypto-token").value;
+    const wallet = (cat && cat.payment_methods && cat.payment_methods.bsc_usdc && cat.payment_methods.bsc_usdc.wallet) || "";
+    const planObj = cat && (cat.plans || []).find((p) => p.plan_tier === tier);
+    const usd = planObj ? (cyc === "annual" ? planObj.annual_usd : planObj.monthly_usd) : 0;
+    $("crypto-info-box").textContent = wallet
+      ? `Envía ${usd} ${tok} (BEP-20) a: ${wallet}`
+      : "Billetera BEP-20 no configurada.";
+  }
 
   function numOrNull(id) {
     const v = $(id).value.trim();
@@ -124,7 +216,10 @@
     }
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      throw new Error((data && data.error && data.error.message) || `Error HTTP ${resp.status}`);
+      const err = new Error((data && data.error && data.error.message) || `Error HTTP ${resp.status}`);
+      err.status = resp.status;
+      err.code = data && data.error && data.error.code;
+      throw err;
     }
     return data;
   }
@@ -344,11 +439,13 @@
     if (!active) {
       $("must-change-pwd-banner").hidden = true;
       $("pwd-panel").hidden = true;
+      $("upgrade-panel").hidden = true;
       $("registry-list-pane").hidden = true;
       $("case-editor-pane").hidden = true;
     } else if ($("case-editor-pane").hidden) {
       $("registry-list-pane").hidden = false;
     }
+    syncPlanUi();
   }
 
   async function loadCases() {
@@ -444,26 +541,39 @@
       });
 
       const durBox = $("stats-durations");
-      durBox.replaceChildren(el("div", "cond-title", "Tiempos y estancias (media / mediana)"));
-      const durLabels = {
-        surgery_duration_min: "Duración cirugía (min)",
-        cpb_time_min: "CEC / bomba (min)",
-        cross_clamp_time_min: "Pinzamiento Ao (min)",
-        icu_days: "UCI (días)",
-        hospital_los_days: "Estancia total (días)",
-        ventilation_hours: "Ventilación (h)",
-      };
-      Object.entries(s.durations || {}).forEach(([k, v]) => {
-        const row = el("div", "bar-head small");
-        row.append(el("span", "muted", durLabels[k] || k), el("span", "", `${v.mean ?? "—"} / ${v.median ?? "—"}`));
-        durBox.appendChild(row);
-      });
+      durBox.replaceChildren(el("div", "cond-title", s.advanced_locked ? "Analítica O/E y tiempos (Plan Pro)" : "Tiempos y estancias (media / mediana)"));
+      if (s.advanced_locked) {
+        durBox.appendChild(el("div", "muted tiny", "Disponible en Early Adopter, Pro, Residente o Cortesía."));
+      } else {
+        const durLabels = {
+          surgery_duration_min: "Duración cirugía (min)",
+          cpb_time_min: "CEC / bomba (min)",
+          cross_clamp_time_min: "Pinzamiento Ao (min)",
+          icu_days: "UCI (días)",
+          hospital_los_days: "Estancia total (días)",
+          ventilation_hours: "Ventilación (h)",
+        };
+        Object.entries(s.durations || {}).forEach(([k, v]) => {
+          const row = el("div", "bar-head small");
+          row.append(el("span", "muted", durLabels[k] || k), el("span", "", `${v.mean ?? "—"} / ${v.median ?? "—"}`));
+          durBox.appendChild(row);
+        });
+      }
+      syncPlanUi();
     } catch (err) {
       if (err.message !== "UNAUTHORIZED") toast(err.message);
     }
   }
 
   function triggerExport(fmt) {
+    const ent = (clinState.user && clinState.user.entitlements) || null;
+    if ((fmt === "xlsx" || fmt === "zip") && ent && !ent.can_scientific_export) {
+      toast("Requiere plan activo. Descarga CSV/JSON gratis.");
+      const regBtn = document.querySelector('.nav-btn[data-tab="registry"]');
+      if (regBtn) regBtn.click();
+      openUpgradePanel();
+      return;
+    }
     const params = new URLSearchParams({ format: fmt });
     if ($("stats-branch").value) params.set("branch", $("stats-branch").value);
     if ($("stats-from").value) params.set("date_from", $("stats-from").value);
@@ -495,6 +605,17 @@
       clinState.user = user;
       return user;
     },
+    async ssoLogin(ssoToken) {
+      const user = await clinFetch("/v1/cardioasist/clinical/sso", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sso_token: ssoToken }),
+      });
+      clinState.active = true;
+      clinState.user = user;
+      return user;
+    },
+    setResetToken(tok) { clinState.resetToken = tok || ""; },
     async logout() {
       clinState.active = false;
       clinState.user = null;
@@ -602,9 +723,17 @@
       });
       toast(`Guardado ${data.case.case_code}`);
       populateEditor(data.case, []);
+      const me = await clinFetch("/v1/cardioasist/clinical/me");
+      clinState.user = me;
+      syncPlanUi();
       loadCases();
     } catch (err) {
-      if (err.message !== "UNAUTHORIZED") toast(err.message);
+      if (err.status === 402) {
+        toast(err.message);
+        openUpgradePanel();
+      } else if (err.message !== "UNAUTHORIZED") {
+        toast(err.message);
+      }
     } finally {
       $("save-case-btn").disabled = false;
     }
@@ -672,4 +801,177 @@
   $("export-xlsx-btn").addEventListener("click", () => triggerExport("xlsx"));
   $("export-zip-btn").addEventListener("click", () => triggerExport("zip"));
   $("export-csv-btn").addEventListener("click", () => triggerExport("csv"));
+  $("export-json-btn").addEventListener("click", () => triggerExport("json"));
+
+  // Bindings auth v6 (registro, forgot, reset, gate links)
+  const regForm = $("clinical-register-form");
+  if (regForm) {
+    regForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      $("reg-submit-btn").disabled = true;
+      try {
+        const user = await clinFetch("/v1/cardioasist/clinical/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            display_name: $("reg-name").value.trim(),
+            username: $("reg-username").value.trim(),
+            email: $("reg-email").value.trim(),
+            country: $("reg-country").value.trim().toUpperCase(),
+            license_number: $("reg-license").value.trim(),
+            specialty: $("reg-specialty").value.trim(),
+            password: $("reg-password").value,
+          }),
+        });
+        $("reg-password").value = "";
+        clinState.active = true;
+        clinState.user = user;
+        if (window.CardioAsistApp) window.CardioAsistApp.onClinicalActivated(user);
+        toast("Cuenta creada (Prueba 5 casos / 30d)");
+      } catch (e) {
+        $("login-error").textContent = e.message;
+        $("login-error").hidden = false;
+      } finally {
+        $("reg-submit-btn").disabled = false;
+      }
+    });
+  }
+  const forgotForm = $("clinical-forgot-form");
+  if (forgotForm) {
+    forgotForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      $("forgot-submit-btn").disabled = true;
+      try {
+        const res = await clinFetch("/v1/cardioasist/clinical/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ identifier: $("forgot-ident").value.trim() }),
+        });
+        $("login-error").textContent = res.message || "Revisa tu correo.";
+        $("login-error").hidden = false;
+      } catch (e) {
+        $("login-error").textContent = e.message;
+        $("login-error").hidden = false;
+      } finally {
+        $("forgot-submit-btn").disabled = false;
+      }
+    });
+  }
+  const resetForm = $("clinical-reset-form");
+  if (resetForm) {
+    resetForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      $("reset-submit-btn").disabled = true;
+      try {
+        const res = await clinFetch("/v1/cardioasist/clinical/reset-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: clinState.resetToken, new_password: $("reset-new-pwd").value }),
+        });
+        $("reset-new-pwd").value = "";
+        clinState.resetToken = "";
+        if (window.CardioAsistApp) window.CardioAsistApp.openAuthSubform("clinical-login-form");
+        $("login-error").textContent = res.message || "Contraseña actualizada.";
+        $("login-error").hidden = false;
+      } catch (e) {
+        $("login-error").textContent = e.message;
+        $("login-error").hidden = false;
+      } finally {
+        $("reset-submit-btn").disabled = false;
+      }
+    });
+  }
+  const gReg = $("gate-go-reg-btn");
+  if (gReg) gReg.addEventListener("click", () => window.CardioAsistApp && window.CardioAsistApp.openAuthSubform("clinical-register-form"));
+  const gFor = $("gate-go-forgot-btn");
+  if (gFor) gFor.addEventListener("click", () => window.CardioAsistApp && window.CardioAsistApp.openAuthSubform("clinical-forgot-form"));
+
+  // Bindings checkout Bloque 2
+  $("open-upgrade-btn").addEventListener("click", openUpgradePanel);
+  $("banner-upgrade-btn").addEventListener("click", openUpgradePanel);
+  $("close-upgrade-btn").addEventListener("click", () => { $("upgrade-panel").hidden = true; });
+  $("cyc-annual-btn").addEventListener("click", () => {
+    clinState.cycle = "annual";
+    $("cyc-annual-btn").classList.add("active");
+    $("cyc-monthly-btn").classList.remove("active");
+    renderCheckoutInfo();
+  });
+  $("cyc-monthly-btn").addEventListener("click", () => {
+    clinState.cycle = "monthly";
+    $("cyc-monthly-btn").classList.add("active");
+    $("cyc-annual-btn").classList.remove("active");
+    renderCheckoutInfo();
+  });
+  $("upg-plan").addEventListener("change", renderCheckoutInfo);
+  $("crypto-token").addEventListener("change", renderCheckoutInfo);
+  $("pay-tab-pm").addEventListener("click", () => {
+    $("pay-tab-pm").classList.add("active");
+    $("pay-tab-crypto").classList.remove("active");
+    $("pay-pm-form").hidden = false;
+    $("pay-crypto-form").hidden = true;
+  });
+  $("pay-tab-crypto").addEventListener("click", () => {
+    $("pay-tab-crypto").classList.add("active");
+    $("pay-tab-pm").classList.remove("active");
+    $("pay-crypto-form").hidden = false;
+    $("pay-pm-form").hidden = true;
+  });
+  $("copy-wallet-btn").addEventListener("click", async () => {
+    const w = (clinState.plansCatalog && clinState.plansCatalog.payment_methods.bsc_usdc.wallet) || "";
+    if (!w) return;
+    try { await navigator.clipboard.writeText(w); toast("Billetera copiada"); } catch { toast("Copia manual"); }
+  });
+  $("pay-pm-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    $("pm-verify-btn").disabled = true;
+    try {
+      const res = await clinFetch("/v1/cardioasist/subscription/pago-movil/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          plan_tier: $("upg-plan").value,
+          billing_cycle: clinState.cycle,
+          reference: $("pm-ref-input").value.trim(),
+        }),
+      });
+      $("upgrade-feedback").textContent = res.activated ? "Plan activado." : (res.message || "Pendiente.");
+      $("upgrade-feedback").hidden = false;
+      if (res.activated) {
+        clinState.user = { ...clinState.user, entitlements: res.entitlements, plan_tier: res.entitlements.plan_tier };
+        syncPlanUi();
+        $("upgrade-panel").hidden = true;
+        toast("Plan activado");
+      }
+    } catch (e) {
+      $("upgrade-feedback").textContent = e.message;
+      $("upgrade-feedback").hidden = false;
+    } finally {
+      $("pm-verify-btn").disabled = false;
+    }
+  });
+  $("pay-crypto-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    $("crypto-verify-btn").disabled = true;
+    try {
+      const res = await clinFetch("/v1/cardioasist/subscription/crypto/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          plan_tier: $("upg-plan").value,
+          billing_cycle: clinState.cycle,
+          token: $("crypto-token").value,
+          tx_hash: $("crypto-tx-input").value.trim(),
+        }),
+      });
+      clinState.user = { ...clinState.user, entitlements: res.entitlements, plan_tier: res.entitlements.plan_tier };
+      syncPlanUi();
+      $("upgrade-panel").hidden = true;
+      toast("Plan activado");
+    } catch (e) {
+      $("upgrade-feedback").textContent = e.message;
+      $("upgrade-feedback").hidden = false;
+    } finally {
+      $("crypto-verify-btn").disabled = false;
+    }
+  });
 })();

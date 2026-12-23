@@ -396,6 +396,144 @@
     renderKeys(data);
   }
 
+  async function loadClinicalUsers() {
+    const p = new URLSearchParams();
+    const au = $("filter-clin-audit").value;
+    const pl = $("filter-clin-plan").value;
+    if (au) p.set("audit_status", au);
+    if (pl) p.set("plan_tier", pl);
+    const qs = p.toString();
+    const [uData, sData] = await Promise.all([
+      apiJson(`/v1/admin/clinical/users${qs ? `?${qs}` : ""}`),
+      apiJson("/v1/admin/clinical/subscriptions?days=30&limit=30"),
+    ]);
+    renderClinicalUsers(uData);
+    renderClinicalSubs(sData);
+  }
+
+  function renderClinicalUsers(data) {
+    const sum = data.summary || {};
+    const badges = $("clin-summary-badges");
+    clear(badges);
+    badges.appendChild(el("span", "chip", `Total: ${fmtInt(sum.total_users)}`));
+    badges.appendChild(el("span", "chip", `Pendientes: ${fmtInt(sum.pending_audit)}`));
+    badges.appendChild(
+      el("span", "chip", `EA: ${fmtInt(sum.early_adopter_used)}/${fmtInt(sum.early_adopter_max || 50)}`),
+    );
+
+    const tb = $("clin-users-tbody");
+    clear(tb);
+    const users = data.users || [];
+    if (!users.length) {
+      const tr = el("tr");
+      const td = el("td", "empty-cell", "Sin usuarios clínicos.");
+      td.colSpan = 6;
+      tr.appendChild(td);
+      tb.appendChild(tr);
+      return;
+    }
+    for (const u of users) {
+      const tr = el("tr");
+      const tdN = el("td");
+      tdN.appendChild(el("strong", "", u.display_name || u.username));
+      tdN.appendChild(el("span", "cell-sub mono", `${u.username}${u.email ? ` · ${u.email}` : ""}`));
+      tr.appendChild(tdN);
+      tr.appendChild(el("td", "mono", `${u.country || "—"} · ${u.license_number || "exento"}`));
+      tr.appendChild(el("td", "mono", `${u.plan_tier} (${fmtInt(u.case_count)} casos)`));
+      tr.appendChild(el("td", "mono", u.audit_status));
+      tr.appendChild(
+        el(
+          "td",
+          "mono",
+          u.plan_tier === "founder_courtesy"
+            ? "vitalicio"
+            : fmtShortDate(u.subscription_expires_at || u.trial_ends_at),
+        ),
+      );
+      const tdA = el("td");
+      const wrap = el("div", "clin-acts");
+      const mkBtn = (label, fn, cls = "btn-mini") => {
+        const b = el("button", cls, label);
+        b.type = "button";
+        b.addEventListener("click", fn);
+        return b;
+      };
+      wrap.appendChild(mkBtn("Aprobar", () => patchClinUser(u.id, { audit_status: "approved" })));
+      wrap.appendChild(mkBtn("Res.", () => patchClinUser(u.id, { audit_status: "resident_verified" })));
+      wrap.appendChild(mkBtn("Cortesía", () => patchClinUser(u.id, { plan_tier: "founder_courtesy" })));
+      wrap.appendChild(
+        mkBtn(
+          u.audit_status === "suspended" ? "Activar" : "Susp.",
+          () =>
+            patchClinUser(u.id, {
+              audit_status: u.audit_status === "suspended" ? "approved" : "suspended",
+            }),
+          "btn-mini btn-mini-warn",
+        ),
+      );
+      wrap.appendChild(mkBtn("Reset", () => issueClinReset(u.id)));
+      tdA.appendChild(wrap);
+      tr.appendChild(tdA);
+      tb.appendChild(tr);
+    }
+  }
+
+  function renderClinicalSubs(data) {
+    const tb = $("clin-subs-tbody");
+    clear(tb);
+    const list = data.recent_subscriptions || [];
+    if (!list.length) {
+      const tr = el("tr");
+      const td = el("td", "empty-cell", "Sin suscripciones clínicas aún.");
+      td.colSpan = 6;
+      tr.appendChild(td);
+      tb.appendChild(tr);
+      return;
+    }
+    for (const s of list) {
+      const tr = el("tr");
+      tr.appendChild(el("td", "mono", fmtShortDate(s.created_at)));
+      tr.appendChild(el("td", "mono", s.username));
+      tr.appendChild(el("td", "mono", `${s.plan_tier}/${s.billing_cycle}`));
+      tr.appendChild(el("td", "mono", s.payment_method));
+      tr.appendChild(el("td", "mono", `${fmtUsd(s.amount_usd)} ${s.currency}`));
+      tr.appendChild(el("td", "mono", String(s.payment_reference || "").slice(0, 18)));
+      tb.appendChild(tr);
+    }
+  }
+
+  async function patchClinUser(uid, body) {
+    showError("clin-feedback", "");
+    try {
+      await apiJson(`/v1/admin/clinical/users/${encodeURIComponent(uid)}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      await loadClinicalUsers();
+    } catch (err) {
+      showError("clin-feedback", err.message || "Error actualizando usuario.");
+    }
+  }
+
+  async function issueClinReset(uid) {
+    showError("clin-feedback", "");
+    try {
+      const res = await apiJson(`/v1/admin/clinical/users/${encodeURIComponent(uid)}/reset-link`, {
+        method: "POST",
+      });
+      state.lastIssuedKey = res.reset_url || "";
+      state.lastInviteUrl = "";
+      $("new-key-title").textContent = "Enlace de restablecimiento";
+      $("new-key-meta").textContent = `${res.username} · vence ${fmtDate(res.expires_at)}`;
+      $("new-key-value").textContent = state.lastIssuedKey;
+      $("copy-invite-btn").hidden = true;
+      $("copy-feedback").hidden = true;
+      $("new-key-modal").hidden = false;
+    } catch (err) {
+      showError("clin-feedback", err.message || "Error generando enlace.");
+    }
+  }
+
   async function loadAll() {
     showError("global-status", "");
     const btn = $("refresh-btn");
@@ -411,6 +549,7 @@
       renderKeys(keysData);
       renderOrders(orders);
       renderCaches(caches);
+      await loadClinicalUsers().catch(() => {});
     } catch (err) {
       if (err.status === 401) {
         setLoggedIn(false);
@@ -593,6 +732,8 @@
 
     $("filter-channel").addEventListener("change", () => loadKeys().catch(() => {}));
     $("filter-status").addEventListener("change", () => loadKeys().catch(() => {}));
+    $("filter-clin-audit").addEventListener("change", () => loadClinicalUsers().catch(() => {}));
+    $("filter-clin-plan").addEventListener("change", () => loadClinicalUsers().catch(() => {}));
 
     $("copy-key-btn").addEventListener("click", () =>
       copyText(state.lastIssuedKey, "Llave copiada al portapapeles."),

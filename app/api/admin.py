@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
-from datetime import UTC, datetime
+import secrets
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -557,6 +559,21 @@ async def get_admin_cache_stats(request: Request) -> JSONResponse:
     )
 
 
+class AdminClinicalUserPatch(BaseModel):
+    audit_status: Literal["pending_audit", "approved", "resident_verified", "suspended"] | None = (
+        None
+    )
+    plan_tier: Literal["founder_courtesy", "trial", "resident", "early_adopter", "pro"] | None = (
+        None
+    )
+    billing_cycle: Literal["monthly", "annual"] | None = None
+    subscription_days: int | None = Field(default=None, ge=1, le=3650)
+    is_active: bool | None = None
+    audit_notes: str | None = Field(default=None, max_length=400)
+    komodo_username: str | None = Field(default=None, max_length=80)
+    komodo_phone: str | None = Field(default=None, max_length=32)
+
+
 def _serve_ops_asset(filename: str) -> FileResponse:
     media_type = ALLOWED_OPS_ASSETS.get(filename)
     if media_type is None:
@@ -565,6 +582,210 @@ def _serve_ops_asset(filename: str) -> FileResponse:
     if STATIC_DIR.resolve() not in target.parents or not target.is_file():
         raise AppError(code="NOT_FOUND", message="Recurso no encontrado.", status_code=404)
     return FileResponse(path=str(target), media_type=media_type, headers=dict(OPS_SECURITY_HEADERS))
+
+
+@router.get(
+    "/v1/admin/clinical/users",
+    include_in_schema=False,
+    dependencies=[Depends(require_admin_auth)],
+)
+async def list_admin_clinical_users(
+    request: Request,
+    audit_status: str | None = Query(default=None, max_length=32),
+    plan_tier: str | None = Query(default=None, max_length=32),
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El repositorio clínico no está disponible.",
+            status_code=503,
+        )
+    allowed_audit = {"pending_audit", "approved", "resident_verified", "suspended"}
+    allowed_plans = {"founder_courtesy", "trial", "resident", "early_adopter", "pro"}
+    norm_audit = (audit_status or "").strip() or None
+    norm_plan = (plan_tier or "").strip() or None
+    if norm_audit and norm_audit not in allowed_audit:
+        raise InvalidParameterError("audit_status inválido.")
+    if norm_plan and norm_plan not in allowed_plans:
+        raise InvalidParameterError("plan_tier inválido.")
+
+    all_users = await repo.list_users_with_case_counts()
+    ea_used = sum(1 for u in all_users if u.get("is_early_adopter"))
+    max_ea = int(cfg.cardioasist_early_adopter_max_slots or 50)
+    summary = {
+        "total_users": len(all_users),
+        "pending_audit": sum(1 for u in all_users if u.get("audit_status") == "pending_audit"),
+        "early_adopter_used": ea_used,
+        "early_adopter_max": max_ea,
+        "early_adopter_remaining": max(0, max_ea - ea_used),
+    }
+    filtered = [
+        u
+        for u in all_users
+        if (not norm_audit or u.get("audit_status") == norm_audit)
+        and (not norm_plan or u.get("plan_tier") == norm_plan)
+    ]
+    return JSONResponse(
+        status_code=200,
+        headers=ADMIN_JSON_HEADERS,
+        content={"summary": summary, "users": filtered, "notice": cfg.notice},
+    )
+
+
+@router.patch(
+    "/v1/admin/clinical/users/{user_id}",
+    include_in_schema=False,
+    dependencies=[Depends(require_admin_auth)],
+)
+async def patch_admin_clinical_user(
+    user_id: int,
+    payload: AdminClinicalUserPatch,
+    request: Request,
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El repositorio clínico no está disponible.",
+            status_code=503,
+        )
+    target = await repo.get_user_by_id(user_id)
+    if target is None:
+        raise AppError(code="USER_NOT_FOUND", message="Usuario no encontrado.", status_code=404)
+
+    sent = payload.model_dump(exclude_unset=True)
+    updates: dict[str, Any] = {}
+    for k in (
+        "audit_status",
+        "plan_tier",
+        "billing_cycle",
+        "is_active",
+        "audit_notes",
+        "komodo_username",
+        "komodo_phone",
+    ):
+        if k in sent:
+            updates[k] = sent[k]
+
+    if sent.get("audit_status") == "suspended":
+        updates["is_active"] = False
+    elif sent.get("audit_status") in {"approved", "resident_verified"} and "is_active" not in sent:
+        updates["is_active"] = True
+
+    if sent.get("plan_tier") == "founder_courtesy":
+        updates["subscription_expires_at"] = None
+        if target.get("audit_status") == "pending_audit" and "audit_status" not in sent:
+            updates["audit_status"] = "approved"
+    elif sent.get("plan_tier") == "early_adopter":
+        updates["is_early_adopter"] = True
+
+    sub_days = sent.get("subscription_days")
+    if sub_days and sent.get("plan_tier") != "founder_courtesy":
+        updates["subscription_expires_at"] = datetime.now(UTC) + timedelta(days=int(sub_days))
+        if hasattr(repo, "activate_subscription") and sent.get("plan_tier") in {
+            "resident",
+            "early_adopter",
+            "pro",
+        }:
+            await repo.activate_subscription(
+                user_id=user_id,
+                plan_tier=str(sent["plan_tier"]),
+                billing_cycle=str(sent.get("billing_cycle") or "annual"),
+                payment_method="admin_grant",
+                payment_reference=f"adm:{user_id}:{secrets.token_hex(6)}",
+                amount_usd=0.0,
+                currency="USD",
+                duration_days=int(sub_days),
+                grant_early_adopter=(sent.get("plan_tier") == "early_adopter"),
+                max_early_slots=int(cfg.cardioasist_early_adopter_max_slots or 50),
+                meta={"granted_by": "ops"},
+            )
+            updates.pop("subscription_expires_at", None)
+
+    updated = await repo.admin_update_user(user_id, updates)
+    await repo.record_audit(
+        user_id=user_id,
+        action="admin_user_update",
+        meta={"fields": sorted(updates.keys())},
+    )
+    return JSONResponse(
+        status_code=200,
+        headers=ADMIN_JSON_HEADERS,
+        content={"user": updated, "notice": cfg.notice},
+    )
+
+
+@router.post(
+    "/v1/admin/clinical/users/{user_id}/reset-link",
+    include_in_schema=False,
+    dependencies=[Depends(require_admin_auth)],
+)
+async def create_admin_clinical_reset_link(
+    user_id: int,
+    request: Request,
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El repositorio clínico no está disponible.",
+            status_code=503,
+        )
+    target = await repo.get_user_by_id(user_id)
+    if target is None:
+        raise AppError(code="USER_NOT_FOUND", message="Usuario no encontrado.", status_code=404)
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    exp = datetime.now(UTC) + timedelta(minutes=60)
+    await repo.create_password_reset_token(
+        user_id=user_id,
+        token_hash=token_hash,
+        issued_by="admin",
+        expires_at=exp,
+    )
+    reset_url = f"{cfg.public_base_url.rstrip('/')}/cardioasist/#reset={raw_token}"
+    return JSONResponse(
+        status_code=201,
+        headers=ADMIN_JSON_HEADERS,
+        content={
+            "user_id": user_id,
+            "username": target["username"],
+            "reset_url": reset_url,
+            "expires_at": exp.isoformat(),
+            "notice": cfg.notice,
+        },
+    )
+
+
+@router.get(
+    "/v1/admin/clinical/subscriptions",
+    include_in_schema=False,
+    dependencies=[Depends(require_admin_auth)],
+)
+async def get_admin_clinical_subscriptions(
+    request: Request,
+    days: int = Query(default=30, ge=1, le=365),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El repositorio clínico no está disponible.",
+            status_code=503,
+        )
+    summary = await repo.list_subscriptions_summary(days=days, limit=limit)
+    return JSONResponse(
+        status_code=200,
+        headers=ADMIN_JSON_HEADERS,
+        content={**summary, "notice": cfg.notice},
+    )
 
 
 @router.get("/ops", include_in_schema=False)

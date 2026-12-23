@@ -9,7 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="/cardioasist/icon.svg" />
   <link rel="icon" type="image/png" sizes="192x192" href="/cardioasist/icon-192.png" />
   <link rel="apple-touch-icon" sizes="192x192" href="/cardioasist/icon-192.png" />
-  <link rel="stylesheet" href="/cardioasist/styles.css?v=5" />
+  <link rel="stylesheet" href="/cardioasist/styles.css?v=6" />
   <title>CardioAsist</title>
 </head>
 <body>
@@ -30,17 +30,50 @@
 
       <form id="clinical-login-form" class="login-stack" autocomplete="off">
         <p class="auth-copy">
-          Acceso privado para cirugía cardiovascular. Sesión aislada en cookie <strong>HttpOnly</strong> (12h) con cifrado PHI <strong>AES-256-GCM</strong> en reposo.
+          Registro quirúrgico CV cifrado <strong>AES-256-GCM</strong>. Cookie <strong>HttpOnly</strong> (12h).
         </p>
         <div>
-          <label for="clin-username">Usuario clínico</label>
-          <input id="clin-username" type="text" placeholder="dra.cardio" autocomplete="username" required />
+          <label for="clin-username">Usuario o correo</label>
+          <input id="clin-username" type="text" placeholder="usuario o correo" autocomplete="username" required />
         </div>
         <div>
           <label for="clin-password">Contraseña</label>
           <input id="clin-password" type="password" placeholder="••••••••" autocomplete="current-password" required />
         </div>
         <button id="clin-login-btn" type="submit" class="btn-primary">Entrar al Registro CV</button>
+        <div class="auth-links">
+          <button id="open-register-btn" type="button" class="link-btn">Crear cuenta médica</button>
+          <button id="open-forgot-btn" type="button" class="link-btn">¿Olvidaste tu contraseña?</button>
+        </div>
+      </form>
+
+      <form id="clinical-register-form" class="login-stack" autocomplete="off" hidden>
+        <p class="auth-copy">Prueba inmediata: <strong>5 casos / 30 días</strong>. Requiere n.º de colegiado (auditoría posterior).</p>
+        <input id="reg-name" type="text" placeholder="Nombre profesional (ej. Dra. Ana Gómez)" required />
+        <input id="reg-username" type="text" placeholder="Usuario (ej. dra.gomez)" required />
+        <input id="reg-email" type="email" placeholder="Correo profesional" required />
+        <div class="reg-row">
+          <input id="reg-country" type="text" maxlength="2" value="VE" placeholder="País (VE)" required />
+          <input id="reg-license" type="text" placeholder="N.º colegiado *" required />
+        </div>
+        <input id="reg-specialty" type="text" value="Cirugía Cardiovascular" placeholder="Especialidad" required />
+        <input id="reg-password" type="password" minlength="8" placeholder="Contraseña (mín. 8)" required />
+        <button id="reg-submit-btn" type="submit" class="btn-primary">Registrarme y empezar</button>
+        <button id="reg-back-btn" type="button" class="link-btn">Volver a iniciar sesión</button>
+      </form>
+
+      <form id="clinical-forgot-form" class="login-stack" autocomplete="off" hidden>
+        <p class="auth-copy">Ingresa tu usuario o correo. Te enviaremos un enlace único (15 min).</p>
+        <input id="forgot-ident" type="text" placeholder="Usuario o correo" required />
+        <button id="forgot-submit-btn" type="submit" class="btn-primary">Enviar enlace</button>
+        <button id="forgot-back-btn" type="button" class="link-btn">Volver a iniciar sesión</button>
+      </form>
+
+      <form id="clinical-reset-form" class="login-stack" autocomplete="off" hidden>
+        <p class="auth-copy">Define tu nueva contraseña para CardioAsist.</p>
+        <input id="reset-new-pwd" type="password" minlength="8" placeholder="Nueva contraseña (mín. 8)" required />
+        <button id="reset-submit-btn" type="submit" class="btn-primary">Guardar nueva contraseña</button>
+        <button id="reset-back-btn" type="button" class="link-btn">Volver a iniciar sesión</button>
       </form>
 
       <form id="login-form" class="login-stack" autocomplete="off" hidden>
@@ -94,11 +127,62 @@
             Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o cargar casos con cifrado <strong>AES-256-GCM</strong>. No cierra tu sesión de referencia.
           </p>
           <form id="clinical-gate-form" class="login-stack" autocomplete="off">
-            <div><label for="gate-username">Usuario clínico</label><input id="gate-username" type="text" placeholder="dra.cardio" autocomplete="username" required /></div>
+            <div><label for="gate-username">Usuario o correo</label><input id="gate-username" type="text" placeholder="usuario o correo" autocomplete="username" required /></div>
             <div><label for="gate-password">Contraseña</label><input id="gate-password" type="password" placeholder="••••••••" autocomplete="current-password" required /></div>
             <button id="gate-login-btn" type="submit" class="btn-primary">Activar Registro CV</button>
           </form>
+          <div class="auth-links">
+            <button id="gate-go-reg-btn" type="button" class="link-btn">Crear cuenta médica</button>
+            <button id="gate-go-forgot-btn" type="button" class="link-btn">¿Olvidaste tu contraseña?</button>
+          </div>
           <p id="gate-login-error" class="error-text" hidden></p>
+        </div>
+
+        <div id="plan-strip" class="plan-strip" hidden>
+          <span id="plan-strip-text">Plan</span>
+          <button id="open-upgrade-btn" type="button" class="btn-secondary tiny">Actualizar plan</button>
+        </div>
+
+        <div id="upgrade-banner" class="warn-strip" hidden>
+          <span id="upgrade-banner-text">Límite alcanzado.</span>
+          <button id="banner-upgrade-btn" type="button" class="btn-primary tiny">Ver planes</button>
+        </div>
+
+        <div id="upgrade-panel" class="detail-panel" hidden>
+          <div class="detail-head">
+            <h2>Planes CardioAsist v2</h2>
+            <button id="close-upgrade-btn" type="button" class="btn-ghost tiny">Cerrar</button>
+          </div>
+          <div class="mode-switch">
+            <button id="cyc-annual-btn" type="button" class="mode-btn active">Anual (ahorra)</button>
+            <button id="cyc-monthly-btn" type="button" class="mode-btn">Mensual</button>
+          </div>
+          <div id="upgrade-meta" class="muted tiny"></div>
+          <select id="upg-plan" aria-label="Plan">
+            <option value="early_adopter">Early Adopter ($119/año · $12/mes)</option>
+            <option value="pro">Pro Especialista ($179/año · $19/mes)</option>
+            <option value="resident">Residente / Fellow ($79/año · $9/mes)</option>
+          </select>
+          <div class="mode-switch">
+            <button id="pay-tab-pm" type="button" class="mode-btn active">Pago Móvil BDV</button>
+            <button id="pay-tab-crypto" type="button" class="mode-btn">USDC / USDT (BSC)</button>
+          </div>
+          <form id="pay-pm-form" class="login-stack" autocomplete="off">
+            <div id="pm-info-box" class="muted tiny">Cargando tasa BCV...</div>
+            <input id="pm-ref-input" type="text" placeholder="N.º referencia bancaria" required />
+            <button id="pm-verify-btn" type="submit" class="btn-primary">Verificar Pago Móvil</button>
+          </form>
+          <form id="pay-crypto-form" class="login-stack" autocomplete="off" hidden>
+            <select id="crypto-token" aria-label="Token">
+              <option value="USDC">USDC (BEP-20 · UE/MiCA)</option>
+              <option value="USDT">USDT (BEP-20)</option>
+            </select>
+            <div id="crypto-info-box" class="muted tiny">Billetera BEP-20: —</div>
+            <button id="copy-wallet-btn" type="button" class="btn-secondary tiny">Copiar billetera</button>
+            <input id="crypto-tx-input" type="text" placeholder="tx_hash (0x...)" required />
+            <button id="crypto-verify-btn" type="submit" class="btn-primary">Verificar pago cripto</button>
+          </form>
+          <p id="upgrade-feedback" class="muted tiny" hidden></p>
         </div>
 
         <div id="must-change-pwd-banner" class="warn-strip" hidden>
@@ -375,9 +459,10 @@
           <div class="action-row">
             <button id="export-xlsx-btn" type="button" class="btn-primary">Exportar .xlsx Anonimizado</button>
             <button id="export-zip-btn" type="button" class="btn-secondary">CSV + Diccionario (.zip)</button>
-            <button id="export-csv-btn" type="button" class="btn-ghost">Solo .csv</button>
+            <button id="export-csv-btn" type="button" class="btn-ghost">Respaldo .csv</button>
+            <button id="export-json-btn" type="button" class="btn-ghost">Respaldo .json</button>
           </div>
-          <p class="muted tiny">Exportación 100% libre de nombre, historia, hospital y notas. Solo identificador <code>CV-YYYY-NNNN</code>.</p>
+          <p id="stats-plan-note" class="muted tiny">Exportación 100% libre de nombre, historia, hospital y notas. Solo identificador <code>CV-YYYY-NNNN</code>.</p>
           <div id="stats-kpis" class="kpi-grid"></div>
           <div id="stats-complications" class="cond-box"></div>
           <div id="stats-durations" class="cond-box"></div>
@@ -453,7 +538,7 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/cardioasist/clinical.js?v=5" defer></script>
-  <script src="/cardioasist/app.js?v=5" defer></script>
+  <script src="/cardioasist/clinical.js?v=6" defer></script>
+  <script src="/cardioasist/app.js?v=6" defer></script>
 </body>
 </html>

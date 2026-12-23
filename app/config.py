@@ -100,10 +100,11 @@ class Settings(BaseSettings):
     admin_login_lockout_seconds: int = 1800
     admin_login_ban_threshold_24h: int = 15
 
-    # Monetización soberana 100% sin PayPal (USDT BEP-20 + DePay + x402 USDC Base)
+    # Monetización soberana 100% sin PayPal (USDT/USDC BEP-20 + DePay + x402 USDC Base + BDV)
     public_base_url: str = "https://salud.komodohosting.cloud"
     pay_usdt_bsc_wallet: str = ""
     pay_usdt_bsc_contract: str = "0x55d398326f99059fF775485246999027B3197955"
+    pay_usdc_bsc_contract: str = "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"
     pay_bsc_rpc_urls: str = (
         "https://bsc-dataseed.binance.org,"
         "https://bsc.publicnode.com,"
@@ -115,6 +116,18 @@ class Settings(BaseSettings):
     x402_facilitator_url: str = "https://facilitator.payai.network"
     x402_network: str = "eip155:8453"
     x402_usdc_asset: str = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+
+    # CardioAsist v2 — Mailjet reset, Pago Móvil BDV y puente SSO Komodo
+    mailjet_api_key: str = ""
+    mailjet_secret_key: str = ""
+    mailjet_sender_email: str = "soporte@komodohosting.cloud"
+    mailjet_sender_name: str = "CardioAsist · Komodo"
+    komodo_sso_secret: str = ""
+    komodo_pronosticos_internal_url: str = "http://php-pronosticos-komodohosting-cloud/api.php"
+    komodo_pronosticos_public_url: str = "https://pronosticos.komodohosting.cloud/api.php"
+    cardioasist_trial_case_limit: int = 5
+    cardioasist_trial_days: int = 30
+    cardioasist_early_adopter_max_slots: int = 50
 
     notice: str = DEFAULT_NOTICE
 

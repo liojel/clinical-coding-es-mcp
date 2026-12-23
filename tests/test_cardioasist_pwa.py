@@ -202,8 +202,8 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             assert "noindex" in resp.headers.get("x-robots-tag", "")
             if path.endswith("sw.js"):
                 assert resp.headers.get("service-worker-allowed") == "/cardioasist/"
-                assert "cardioasist-shell-v5" in resp.text
-                assert "/cardioasist/clinical.js?v=5" in resp.text
+                assert "cardioasist-shell-v6" in resp.text
+                assert "/cardioasist/clinical.js?v=6" in resp.text
                 assert "/v1/cardioasist/" in resp.text
                 assert "no-store" in resp.headers.get("cache-control", "")
                 assert "max-age=0" in resp.headers.get("cache-control", "")
@@ -237,9 +237,11 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
                 assert "max-age=0" in resp.headers.get("cache-control", "")
                 assert c.head(path).status_code == 200
                 assert 'id="install-btn" type="button" class="btn-install">Instalar<' in resp.text
-                assert "/cardioasist/app.js?v=5" in resp.text
-                assert "/cardioasist/clinical.js?v=5" in resp.text
-                assert "/cardioasist/styles.css?v=5" in resp.text
+                assert "/cardioasist/app.js?v=6" in resp.text
+                assert "/cardioasist/clinical.js?v=6" in resp.text
+                assert "/cardioasist/styles.css?v=6" in resp.text
+                assert 'id="clinical-register-form"' in resp.text
+                assert 'id="upgrade-panel"' in resp.text
                 assert 'data-tab="registry">Registro<' in resp.text
                 assert 'data-tab="stats">Stats<' in resp.text
                 assert 'id="clinical-gate-card"' in resp.text

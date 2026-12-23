@@ -64,6 +64,14 @@ async def _run(args: argparse.Namespace) -> int:
                 role=args.role,
                 linked_api_key_id=args.linked_api_key_id,
                 must_change_password=not args.no_force_change,
+                email=args.email,
+                country=args.country,
+                specialty=args.specialty,
+                license_number=args.license_number,
+                audit_status=args.audit_status,
+                plan_tier=args.plan_tier,
+                komodo_username=args.komodo_username,
+                komodo_phone=args.komodo_phone,
             )
             print(
                 json.dumps(
@@ -133,7 +141,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_create = sub.add_parser("create", help="Crea una cuenta clínica.")
     p_create.add_argument("--username", required=True)
     p_create.add_argument("--display-name", required=True)
-    p_create.add_argument("--role", choices=["surgeon", "researcher", "admin"], default="surgeon")
+    p_create.add_argument(
+        "--role",
+        choices=["surgeon", "researcher", "admin", "superadmin"],
+        default="surgeon",
+    )
+    p_create.add_argument("--email", default=None)
+    p_create.add_argument("--country", default="VE")
+    p_create.add_argument("--specialty", default="Cirugía Cardiovascular")
+    p_create.add_argument("--license-number", default=None)
+    p_create.add_argument(
+        "--audit-status",
+        choices=["pending_audit", "approved", "resident_verified", "suspended"],
+        default="approved",
+    )
+    p_create.add_argument(
+        "--plan-tier",
+        choices=["founder_courtesy", "trial", "resident", "early_adopter", "pro"],
+        default="founder_courtesy",
+    )
+    p_create.add_argument("--komodo-username", default=None)
+    p_create.add_argument("--komodo-phone", default=None)
     p_create.add_argument("--linked-api-key-id", type=int, default=None)
     p_create.add_argument("--password-file", default=None)
     p_create.add_argument("--generate-password-to", default=None)

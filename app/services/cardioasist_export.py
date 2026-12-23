@@ -789,3 +789,23 @@ def build_csv_zip_export(
         zf.writestr("diccionario_variables.csv", _to_csv_bytes(DICT_COLUMNS, dict_rows))
     buf.seek(0)
     return buf
+
+
+def build_raw_json_export(
+    cases: list[dict[str, Any]],
+    followups: list[dict[str, Any]],
+) -> tempfile.SpooledTemporaryFile[bytes]:
+    """Genera un respaldo plano JSON UTF-8 anonimizado (Zero Lock-In para plan Prueba)."""
+    headers, case_rows, followup_rows, _ = prepare_anonymized_dataset(cases, followups)
+    payload = {
+        "schema": "cardioasist_raw_backup_v1",
+        "anonymized": True,
+        "cases": [dict(zip(headers, row, strict=False)) for row in case_rows],
+        "followups": [dict(zip(FOLLOWUP_COLUMNS, row, strict=False)) for row in followup_rows],
+    }
+    buf: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(
+        max_size=2 * 1024 * 1024
+    )
+    buf.write(json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
+    buf.seek(0)
+    return buf

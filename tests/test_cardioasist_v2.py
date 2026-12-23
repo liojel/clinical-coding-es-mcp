@@ -55,6 +55,15 @@ class FakeCardioAsistRepo:
         role: str = "surgeon",
         display_name: str = "Dra. Cardio",
         must_change_password: bool = False,
+        plan_tier: str = "founder_courtesy",
+        audit_status: str = "approved",
+        email: str | None = None,
+        country: str = "VE",
+        license_number: str | None = None,
+        trial_ends_at: str | None = None,
+        is_early_adopter: bool = False,
+        komodo_username: str | None = None,
+        komodo_phone: str | None = None,
     ) -> dict[str, Any]:
         uid = self._user_seq
         self._user_seq += 1
@@ -67,7 +76,22 @@ class FakeCardioAsistRepo:
             "linked_api_key_id": None,
             "is_active": True,
             "must_change_password": must_change_password,
+            "email": email,
+            "country": country,
+            "specialty": "Cirugía Cardiovascular",
+            "license_number": license_number,
+            "audit_status": audit_status,
+            "plan_tier": plan_tier,
+            "billing_cycle": None,
+            "is_early_adopter": is_early_adopter,
+            "trial_case_limit": 5,
+            "trial_ends_at": trial_ends_at,
+            "subscription_expires_at": None,
+            "audit_notes": None,
+            "komodo_username": komodo_username,
+            "komodo_phone": komodo_phone,
             "last_login_at": None,
+            "created_at": datetime.now(UTC).isoformat(),
         }
         self.users[uid] = rec
         return rec
@@ -77,6 +101,199 @@ class FakeCardioAsistRepo:
             if u["username"] == username.strip().lower():
                 return dict(u)
         return None
+
+    async def get_user_by_email(self, email: str) -> dict[str, Any] | None:
+        for u in self.users.values():
+            if u.get("email") and str(u["email"]).lower() == email.strip().lower():
+                return dict(u)
+        return None
+
+    async def get_user_by_identifier(self, identifier: str) -> dict[str, Any] | None:
+        ident = identifier.strip().lower()
+        for u in self.users.values():
+            if u["username"] == ident or (u.get("email") and str(u["email"]).lower() == ident):
+                return dict(u)
+        return None
+
+    async def get_user_by_license(
+        self, country: str, license_number: str
+    ) -> dict[str, Any] | None:
+        import re
+
+        norm = re.sub(r"[^A-Za-z0-9]", "", license_number).upper()
+        for u in self.users.values():
+            if (u.get("country") or "").upper() == country.strip().upper() and u.get(
+                "license_number"
+            ):
+                ul = re.sub(r"[^A-Za-z0-9]", "", str(u["license_number"])).upper()
+                if ul == norm:
+                    return dict(u)
+        return None
+
+    async def get_user_by_komodo_link(
+        self, *, phone: str | None = None, username: str | None = None
+    ) -> dict[str, Any] | None:
+        for u in self.users.values():
+            if phone and u.get("komodo_phone") == phone.strip():
+                return dict(u)
+            if username and u.get("komodo_username") and (
+                str(u["komodo_username"]).lower() == username.strip().lower()
+            ):
+                return dict(u)
+        return None
+
+    async def create_user(self, **kwargs: Any) -> dict[str, Any]:
+        uid = self._user_seq
+        self._user_seq += 1
+        rec = {
+            "id": uid,
+            "is_active": True,
+            "is_early_adopter": False,
+            "billing_cycle": None,
+            "subscription_expires_at": None,
+            "audit_notes": None,
+            "linked_api_key_id": None,
+            "last_login_at": None,
+            "created_at": datetime.now(UTC).isoformat(),
+            **kwargs,
+        }
+        rec["username"] = str(rec["username"]).lower()
+        self.users[uid] = rec
+        return {k: v for k, v in rec.items() if k != "password_hash"}
+
+    async def count_active_cases_for_user(self, user_id: int) -> int:
+        return sum(
+            1
+            for c in self.cases.values()
+            if c["owner_user_id"] == int(user_id) and c.get("deleted_at") is None
+        )
+
+    async def count_early_adopters(self) -> int:
+        return sum(1 for u in self.users.values() if u.get("is_early_adopter"))
+
+    async def list_users_with_case_counts(
+        self, *, audit_status: str | None = None, plan_tier: str | None = None
+    ) -> list[dict[str, Any]]:
+        out = []
+        for u in self.users.values():
+            if audit_status and u.get("audit_status") != audit_status:
+                continue
+            if plan_tier and u.get("plan_tier") != plan_tier:
+                continue
+            item = {k: v for k, v in u.items() if k != "password_hash"}
+            item["case_count"] = await self.count_active_cases_for_user(u["id"])
+            out.append(item)
+        return out
+
+    async def admin_update_user(
+        self, user_id: int, updates: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        u = self.users.get(int(user_id))
+        if not u:
+            return None
+        for k, v in updates.items():
+            u[k] = v.isoformat() if hasattr(v, "isoformat") else v
+        return {k: v for k, v in u.items() if k != "password_hash"}
+
+    async def create_password_reset_token(
+        self, *, user_id: int, token_hash: str, issued_by: str, expires_at: Any
+    ) -> None:
+        if not hasattr(self, "resets"):
+            self.resets: dict[str, dict[str, Any]] = {}
+        self.resets[token_hash] = {
+            "user_id": int(user_id),
+            "issued_by": issued_by,
+            "expires_at": expires_at,
+            "used_at": None,
+        }
+
+    async def consume_password_reset_token(self, token_hash: str) -> dict[str, Any] | None:
+        resets = getattr(self, "resets", {})
+        rec = resets.get(token_hash)
+        if not rec or rec["used_at"] is not None or rec["expires_at"] <= datetime.now(UTC):
+            return None
+        rec["used_at"] = datetime.now(UTC)
+        return {"id": 1, "user_id": rec["user_id"], "issued_by": rec["issued_by"]}
+
+    async def subscription_reference_exists(self, payment_reference: str) -> bool:
+        subs = getattr(self, "subscriptions", [])
+        return any(s["payment_reference"] == payment_reference for s in subs)
+
+    async def activate_subscription(
+        self,
+        *,
+        user_id: int,
+        plan_tier: str,
+        billing_cycle: str,
+        payment_method: str,
+        payment_reference: str,
+        amount_usd: float,
+        currency: str,
+        duration_days: int,
+        grant_early_adopter: bool = False,
+        max_early_slots: int = 50,
+        amount_ves: float | None = None,
+        bcv_rate: float | None = None,
+        payer_wallet: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from datetime import timedelta
+
+        if not hasattr(self, "subscriptions"):
+            self.subscriptions: list[dict[str, Any]] = []
+        u = self.users[int(user_id)]
+        eff_ea = bool(u.get("is_early_adopter"))
+        eff_plan = plan_tier
+        if grant_early_adopter and not eff_ea:
+            if await self.count_early_adopters() < max_early_slots:
+                eff_ea = True
+                eff_plan = "early_adopter"
+        now = datetime.now(UTC)
+        base = now
+        if u.get("subscription_expires_at"):
+            prev = datetime.fromisoformat(str(u["subscription_expires_at"]).replace("Z", "+00:00"))
+            if prev > now:
+                base = prev
+        exp = base + timedelta(days=duration_days)
+        u["plan_tier"] = eff_plan
+        u["billing_cycle"] = billing_cycle
+        u["is_early_adopter"] = eff_ea
+        u["subscription_expires_at"] = exp.isoformat()
+        sub = {
+            "id": len(self.subscriptions) + 1,
+            "user_id": int(user_id),
+            "plan_tier": eff_plan,
+            "billing_cycle": billing_cycle,
+            "payment_method": payment_method,
+            "payment_reference": payment_reference,
+            "amount_usd": amount_usd,
+            "amount_ves": amount_ves,
+            "bcv_rate": bcv_rate,
+            "currency": currency,
+            "status": "confirmed",
+            "period_end": exp.isoformat(),
+            "payer_wallet": payer_wallet,
+            "meta": meta or {},
+            "created_at": now.isoformat(),
+        }
+        self.subscriptions.append(sub)
+        return dict(sub)
+
+    async def list_subscriptions_summary(
+        self, *, days: int = 30, limit: int = 50
+    ) -> dict[str, Any]:
+        subs = getattr(self, "subscriptions", [])
+        return {
+            "window_days": days,
+            "totals": {
+                "sub_count": len(subs),
+                "total_usd": sum(float(s["amount_usd"]) for s in subs),
+            },
+            "recent_subscriptions": [
+                {**s, "username": self.users[s["user_id"]]["username"]}
+                for s in list(reversed(subs))[:limit]
+            ],
+        }
 
     async def get_user_by_id(self, user_id: int) -> dict[str, Any] | None:
         u = self.users.get(int(user_id))

@@ -65,16 +65,18 @@ def _topic_to_address(topic: str) -> str:
     return f"0x{cleaned[-40:]}"
 
 
-async def verify_bsc_usdt_receipt(
+async def verify_bsc_token_receipt(
     *,
     tx_hash: str,
     expected_wallet: str,
     min_amount_usd: float,
     contract: str,
+    token_symbol: str = "USDT",
+    decimals: int = 18,
     rpc_urls: list[str],
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
-    """Verifica un recibo BEP-20 USDT en BNB Smart Chain usando RPCs con failover."""
+    """Verifica un recibo BEP-20 (USDT/USDC) en BNB Smart Chain usando RPCs con failover."""
     tx_clean = tx_hash.strip()
     if not _TX_HASH_RE.match(tx_clean):
         raise InvalidParameterError(
@@ -83,7 +85,7 @@ async def verify_bsc_usdt_receipt(
     if not expected_wallet.strip():
         raise AppError(
             code="BILLING_NOT_CONFIGURED",
-            message="La billetera receptora USDT BEP-20 no está configurada en el servidor.",
+            message=f"La billetera receptora {token_symbol} BEP-20 no está configurada.",
             status_code=503,
         )
     if not rpc_urls:
@@ -163,13 +165,13 @@ async def verify_bsc_usdt_receipt(
         if payer_wallet is None:
             payer_wallet = _topic_to_address(str(topics[1])) or None
 
-    amount_usd = total_raw / 10**18
+    amount_usd = total_raw / (10**decimals)
     if total_raw == 0:
         raise AppError(
             code="TX_RECIPIENT_MISMATCH",
             message=(
-                "No se encontró ninguna transferencia USDT BEP-20 hacia la billetera oficial "
-                "en esta transacción."
+                f"No se encontró ninguna transferencia {token_symbol} BEP-20 hacia la "
+                "billetera oficial en esta transacción."
             ),
             status_code=400,
         )
@@ -179,11 +181,15 @@ async def verify_bsc_usdt_receipt(
         raise AppError(
             code="TX_INSUFFICIENT_AMOUNT",
             message=(
-                f"Monto recibido insuficiente ({amount_usd:.4f} USDT). "
-                f"Se requieren al menos {min_amount_usd:.2f} USDT para este plan."
+                f"Monto recibido insuficiente ({amount_usd:.4f} {token_symbol}). "
+                f"Se requieren al menos {min_amount_usd:.2f} {token_symbol} para este plan."
             ),
             status_code=400,
-            details={"received_usdt": round(amount_usd, 6), "required_usdt": min_amount_usd},
+            details={
+                "received_amount": round(amount_usd, 6),
+                "required_amount": min_amount_usd,
+                "token": token_symbol,
+            },
         )
 
     block_hex = receipt.get("blockNumber")
@@ -193,8 +199,31 @@ async def verify_bsc_usdt_receipt(
         "payer_wallet": payer_wallet,
         "recipient_wallet": expected_addr,
         "amount_usd": round(amount_usd, 6),
+        "token": token_symbol,
         "block_number": block_number,
     }
+
+
+async def verify_bsc_usdt_receipt(
+    *,
+    tx_hash: str,
+    expected_wallet: str,
+    min_amount_usd: float,
+    contract: str,
+    rpc_urls: list[str],
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Wrapper retrocompatible para verificación de recibos USDT BEP-20."""
+    return await verify_bsc_token_receipt(
+        tx_hash=tx_hash,
+        expected_wallet=expected_wallet,
+        min_amount_usd=min_amount_usd,
+        contract=contract,
+        token_symbol="USDT",
+        decimals=18,
+        rpc_urls=rpc_urls,
+        http_client=http_client,
+    )
 
 
 async def send_billing_telegram_alert(

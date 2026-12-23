@@ -270,6 +270,63 @@
           </table>
         </div>
       </section>
+
+      <!-- 6. Usuarios Clínicos (CardioAsist v2) -->
+      <section class="panel" aria-labelledby="sec-clin-users">
+        <div class="panel-head">
+          <h2 id="sec-clin-users">Usuarios Clínicos (CardioAsist v2)</h2>
+          <div id="clin-summary-badges" class="chip-row"></div>
+        </div>
+        <div class="filter-bar">
+          <select id="filter-clin-audit" aria-label="Filtrar auditoría">
+            <option value="">Toda auditoría</option>
+            <option value="pending_audit">pending_audit</option>
+            <option value="approved">approved</option>
+            <option value="resident_verified">resident_verified</option>
+            <option value="suspended">suspended</option>
+          </select>
+          <select id="filter-clin-plan" aria-label="Filtrar plan">
+            <option value="">Todos los planes</option>
+            <option value="founder_courtesy">founder_courtesy</option>
+            <option value="trial">trial</option>
+            <option value="early_adopter">early_adopter</option>
+            <option value="pro">pro</option>
+            <option value="resident">resident</option>
+          </select>
+        </div>
+        <p id="clin-feedback" class="alert alert-error" role="alert" hidden></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Médico / Usuario</th>
+                <th>País / Colegiado</th>
+                <th>Plan / Casos</th>
+                <th>Auditoría</th>
+                <th>Vigencia</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="clin-users-tbody"></tbody>
+          </table>
+        </div>
+        <h3 class="sub-title">Suscripciones clínicas recientes</h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Usuario</th>
+                <th>Plan / Ciclo</th>
+                <th>Método</th>
+                <th>Monto</th>
+                <th>Ref</th>
+              </tr>
+            </thead>
+            <tbody id="clin-subs-tbody"></tbody>
+          </table>
+        </div>
+      </section>
     </main>
   </div>
 

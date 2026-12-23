@@ -640,3 +640,8 @@ input:focus, select:focus {
     grid-template-columns: 78px 1fr 88px;
   }
 }
+
+.clin-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+.btn-mini { padding: 3px 6px; font-size: 11px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; cursor: pointer; }
+.btn-mini:hover { background: #334155; }
+.btn-mini-warn { border-color: #7c2d12; color: #fdba74; }

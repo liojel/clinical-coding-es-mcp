@@ -322,6 +322,7 @@ def create_app(
         path = request.url.path
         is_clinical_route = (
             path.startswith("/v1/cardioasist/clinical/")
+            or path.startswith("/v1/cardioasist/subscription")
             or path == "/v1/cardioasist/cases"
             or path.startswith("/v1/cardioasist/cases/")
             or path.startswith("/v1/cardioasist/cie10/")

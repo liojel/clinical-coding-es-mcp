@@ -118,6 +118,23 @@ def _prep_param(col: str, val: Any) -> Any:
     return val
 
 
+_USER_SELECT_COLS = (
+    "id, username, display_name, role, password_hash, linked_api_key_id, "
+    "is_active, must_change_password, email, country, specialty, license_number, "
+    "audit_status, plan_tier, billing_cycle, is_early_adopter, trial_case_limit, "
+    "trial_ends_at, subscription_expires_at, audit_notes, komodo_username, komodo_phone, "
+    "last_login_at, created_at, updated_at"
+)
+
+_USER_PUBLIC_COLS = (
+    "id, username, display_name, role, linked_api_key_id, "
+    "is_active, must_change_password, email, country, specialty, license_number, "
+    "audit_status, plan_tier, billing_cycle, is_early_adopter, trial_case_limit, "
+    "trial_ends_at, subscription_expires_at, audit_notes, komodo_username, komodo_phone, "
+    "last_login_at, created_at, updated_at"
+)
+
+
 class CardioAsistRepository:
     """Acceso asíncrono parametrizado a las tablas cardioasist_* (PostgreSQL 16)."""
 
@@ -129,18 +146,82 @@ class CardioAsistRepository:
     # ------------------------------------------------------------------
     async def get_user_by_username(self, username: str) -> dict[str, Any] | None:
         sql = text(
-            "SELECT id, username, display_name, role, password_hash, linked_api_key_id, "
-            "is_active, must_change_password, last_login_at, created_at, updated_at "
+            f"SELECT {_USER_SELECT_COLS} "
             "FROM public.cardioasist_users WHERE lower(username) = lower(:username) LIMIT 1"
         )
         async with self._session_factory() as session:
             row = (await session.execute(sql, {"username": username.strip()})).first()
             return _row_to_dict(row) if row else None
 
+    async def get_user_by_email(self, email: str) -> dict[str, Any] | None:
+        sql = text(
+            f"SELECT {_USER_SELECT_COLS} "
+            "FROM public.cardioasist_users "
+            "WHERE email IS NOT NULL AND lower(email) = lower(:email) LIMIT 1"
+        )
+        async with self._session_factory() as session:
+            row = (await session.execute(sql, {"email": email.strip()})).first()
+            return _row_to_dict(row) if row else None
+
+    async def get_user_by_identifier(self, identifier: str) -> dict[str, Any] | None:
+        clean = identifier.strip()
+        sql = text(
+            f"SELECT {_USER_SELECT_COLS} "
+            "FROM public.cardioasist_users "
+            "WHERE lower(username) = lower(:ident) "
+            "OR (email IS NOT NULL AND lower(email) = lower(:ident)) "
+            "LIMIT 1"
+        )
+        async with self._session_factory() as session:
+            row = (await session.execute(sql, {"ident": clean})).first()
+            return _row_to_dict(row) if row else None
+
+    async def get_user_by_license(
+        self, country: str, license_number: str
+    ) -> dict[str, Any] | None:
+        sql = text(
+            f"SELECT {_USER_SELECT_COLS} "
+            "FROM public.cardioasist_users "
+            "WHERE upper(country) = upper(:country) "
+            "AND license_number IS NOT NULL "
+            "AND upper(regexp_replace(license_number, '[^A-Za-z0-9]', '', 'g')) = "
+            "upper(regexp_replace(:lic, '[^A-Za-z0-9]', '', 'g')) "
+            "LIMIT 1"
+        )
+        async with self._session_factory() as session:
+            row = (
+                await session.execute(
+                    sql, {"country": country.strip(), "lic": license_number.strip()}
+                )
+            ).first()
+            return _row_to_dict(row) if row else None
+
+    async def get_user_by_komodo_link(
+        self, *, phone: str | None = None, username: str | None = None
+    ) -> dict[str, Any] | None:
+        clean_phone = (phone or "").strip()
+        clean_user = (username or "").strip()
+        if not clean_phone and not clean_user:
+            return None
+        clauses: list[str] = []
+        params: dict[str, Any] = {}
+        if clean_phone:
+            clauses.append("(komodo_phone IS NOT NULL AND komodo_phone = :phone)")
+            params["phone"] = clean_phone
+        if clean_user:
+            clauses.append("(komodo_username IS NOT NULL AND lower(komodo_username) = lower(:ku))")
+            params["ku"] = clean_user
+        sql = text(
+            f"SELECT {_USER_SELECT_COLS} FROM public.cardioasist_users "
+            f"WHERE {' OR '.join(clauses)} LIMIT 1"
+        )
+        async with self._session_factory() as session:
+            row = (await session.execute(sql, params)).first()
+            return _row_to_dict(row) if row else None
+
     async def get_user_by_id(self, user_id: int) -> dict[str, Any] | None:
         sql = text(
-            "SELECT id, username, display_name, role, password_hash, linked_api_key_id, "
-            "is_active, must_change_password, last_login_at, created_at, updated_at "
+            f"SELECT {_USER_SELECT_COLS} "
             "FROM public.cardioasist_users WHERE id = :user_id LIMIT 1"
         )
         async with self._session_factory() as session:
@@ -149,12 +230,43 @@ class CardioAsistRepository:
 
     async def list_users(self) -> list[dict[str, Any]]:
         sql = text(
-            "SELECT id, username, display_name, role, linked_api_key_id, "
-            "is_active, must_change_password, last_login_at, created_at, updated_at "
-            "FROM public.cardioasist_users ORDER BY id ASC"
+            f"SELECT {_USER_PUBLIC_COLS} FROM public.cardioasist_users ORDER BY id ASC"
         )
         async with self._session_factory() as session:
             rows = (await session.execute(sql)).all()
+            return [_row_to_dict(r) for r in rows]
+
+    async def list_users_with_case_counts(
+        self,
+        *,
+        audit_status: str | None = None,
+        plan_tier: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: dict[str, Any] = {}
+        if audit_status:
+            clauses.append("u.audit_status = :audit_status")
+            params["audit_status"] = audit_status
+        if plan_tier:
+            clauses.append("u.plan_tier = :plan_tier")
+            params["plan_tier"] = plan_tier
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = text(
+            "SELECT u.id, u.username, u.display_name, u.role, u.is_active, "
+            "u.email, u.country, u.specialty, u.license_number, u.audit_status, "
+            "u.plan_tier, u.billing_cycle, u.is_early_adopter, u.trial_case_limit, "
+            "u.trial_ends_at, u.subscription_expires_at, u.audit_notes, "
+            "u.komodo_username, u.komodo_phone, u.last_login_at, u.created_at, "
+            "COUNT(c.id)::int AS case_count "
+            "FROM public.cardioasist_users u "
+            "LEFT JOIN public.cardioasist_cases c "
+            "  ON c.owner_user_id = u.id AND c.deleted_at IS NULL "
+            f"{where_sql} "
+            "GROUP BY u.id "
+            "ORDER BY u.created_at DESC, u.id DESC"
+        )
+        async with self._session_factory() as session:
+            rows = (await session.execute(sql, params)).all()
             return [_row_to_dict(r) for r in rows]
 
     async def create_user(
@@ -166,15 +278,28 @@ class CardioAsistRepository:
         role: str = "surgeon",
         linked_api_key_id: int | None = None,
         must_change_password: bool = True,
+        email: str | None = None,
+        country: str = "VE",
+        specialty: str = "Cirugía Cardiovascular",
+        license_number: str | None = None,
+        audit_status: str = "pending_audit",
+        plan_tier: str = "trial",
+        trial_case_limit: int = 5,
+        trial_ends_at: Any | None = None,
+        komodo_username: str | None = None,
+        komodo_phone: str | None = None,
     ) -> dict[str, Any]:
         sql = text(
             "INSERT INTO public.cardioasist_users "
-            "(username, display_name, role, password_hash, "
-            "linked_api_key_id, must_change_password) "
-            "VALUES (:username, :display_name, :role, :password_hash, "
-            ":linked_api_key_id, :must_change_password) "
-            "RETURNING id, username, display_name, role, linked_api_key_id, "
-            "is_active, must_change_password, last_login_at, created_at, updated_at"
+            "(username, display_name, role, password_hash, linked_api_key_id, "
+            "must_change_password, email, country, specialty, license_number, "
+            "audit_status, plan_tier, trial_case_limit, trial_ends_at, "
+            "komodo_username, komodo_phone) "
+            "VALUES (:username, :display_name, :role, :password_hash, :linked_api_key_id, "
+            ":must_change_password, :email, :country, :specialty, :license_number, "
+            ":audit_status, :plan_tier, :trial_case_limit, :trial_ends_at, "
+            ":komodo_username, :komodo_phone) "
+            f"RETURNING {_USER_PUBLIC_COLS}"
         )
         async with self._session_factory() as session:
             row = (
@@ -187,11 +312,270 @@ class CardioAsistRepository:
                         "password_hash": password_hash,
                         "linked_api_key_id": linked_api_key_id,
                         "must_change_password": bool(must_change_password),
+                        "email": email.strip().lower() if email else None,
+                        "country": (country or "VE").strip().upper(),
+                        "specialty": (specialty or "Cirugía Cardiovascular").strip(),
+                        "license_number": license_number.strip() if license_number else None,
+                        "audit_status": audit_status,
+                        "plan_tier": plan_tier,
+                        "trial_case_limit": int(trial_case_limit),
+                        "trial_ends_at": trial_ends_at,
+                        "komodo_username": komodo_username.strip() if komodo_username else None,
+                        "komodo_phone": komodo_phone.strip() if komodo_phone else None,
                     },
                 )
             ).first()
             await session.commit()
             return _row_to_dict(row)
+
+    async def admin_update_user(
+        self,
+        user_id: int,
+        updates: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        allowed = {
+            "audit_status",
+            "plan_tier",
+            "billing_cycle",
+            "is_early_adopter",
+            "trial_case_limit",
+            "trial_ends_at",
+            "subscription_expires_at",
+            "is_active",
+            "audit_notes",
+            "komodo_username",
+            "komodo_phone",
+            "specialty",
+            "license_number",
+        }
+        sets: list[str] = []
+        params: dict[str, Any] = {"user_id": int(user_id)}
+        for col, val in updates.items():
+            if col not in allowed:
+                continue
+            sets.append(f"{col} = :{col}")
+            params[col] = val
+        if not sets:
+            row = await self.get_user_by_id(user_id)
+            if row:
+                row.pop("password_hash", None)
+            return row
+        sets.append("updated_at = now()")
+        sql = text(
+            f"UPDATE public.cardioasist_users SET {', '.join(sets)} "
+            f"WHERE id = :user_id RETURNING {_USER_PUBLIC_COLS}"
+        )
+        async with self._session_factory() as session:
+            row = (await session.execute(sql, params)).first()
+            await session.commit()
+            return _row_to_dict(row) if row else None
+
+    async def count_active_cases_for_user(self, user_id: int) -> int:
+        sql = text(
+            "SELECT COUNT(*)::int FROM public.cardioasist_cases "
+            "WHERE owner_user_id = :uid AND deleted_at IS NULL"
+        )
+        async with self._session_factory() as session:
+            return int((await session.execute(sql, {"uid": int(user_id)})).scalar_one())
+
+    async def count_early_adopters(self) -> int:
+        sql = text(
+            "SELECT COUNT(*)::int FROM public.cardioasist_users "
+            "WHERE is_early_adopter = true"
+        )
+        async with self._session_factory() as session:
+            return int((await session.execute(sql)).scalar_one())
+
+    # ------------------------------------------------------------------
+    # Tokens de restablecimiento de contraseña
+    # ------------------------------------------------------------------
+    async def create_password_reset_token(
+        self,
+        *,
+        user_id: int,
+        token_hash: str,
+        issued_by: str,
+        expires_at: Any,
+    ) -> None:
+        sql = text(
+            "INSERT INTO public.cardioasist_password_resets "
+            "(user_id, token_hash, issued_by, expires_at) "
+            "VALUES (:user_id, :token_hash, :issued_by, :expires_at)"
+        )
+        async with self._session_factory() as session:
+            await session.execute(
+                sql,
+                {
+                    "user_id": int(user_id),
+                    "token_hash": token_hash,
+                    "issued_by": issued_by,
+                    "expires_at": expires_at,
+                },
+            )
+            await session.commit()
+
+    async def consume_password_reset_token(self, token_hash: str) -> dict[str, Any] | None:
+        sql = text(
+            "UPDATE public.cardioasist_password_resets "
+            "SET used_at = now() "
+            "WHERE token_hash = :token_hash "
+            "AND used_at IS NULL "
+            "AND expires_at > now() "
+            "RETURNING id, user_id, issued_by"
+        )
+        async with self._session_factory() as session:
+            row = (await session.execute(sql, {"token_hash": token_hash})).first()
+            await session.commit()
+            return _row_to_dict(row) if row else None
+
+    # ------------------------------------------------------------------
+    # Suscripciones y activación atómica (Bloque 2, SIN PayPal)
+    # ------------------------------------------------------------------
+    async def subscription_reference_exists(self, payment_reference: str) -> bool:
+        sql = text(
+            "SELECT 1 FROM public.cardioasist_subscriptions "
+            "WHERE payment_reference = :ref LIMIT 1"
+        )
+        async with self._session_factory() as session:
+            row = (await session.execute(sql, {"ref": payment_reference.strip()})).first()
+            return row is not None
+
+    async def activate_subscription(
+        self,
+        *,
+        user_id: int,
+        plan_tier: str,
+        billing_cycle: str,
+        payment_method: str,
+        payment_reference: str,
+        amount_usd: float,
+        currency: str,
+        duration_days: int,
+        grant_early_adopter: bool = False,
+        max_early_slots: int = 50,
+        amount_ves: float | None = None,
+        bcv_rate: float | None = None,
+        payer_wallet: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        async with self._session_factory() as session:
+            user_row = (
+                await session.execute(
+                    text(
+                        "SELECT id, is_early_adopter, subscription_expires_at "
+                        "FROM public.cardioasist_users WHERE id = :uid FOR UPDATE"
+                    ),
+                    {"uid": int(user_id)},
+                )
+            ).first()
+            if user_row is None:
+                raise ValueError("Usuario no encontrado.")
+
+            already_ea = bool(user_row._mapping["is_early_adopter"])
+            effective_ea = already_ea
+            effective_plan = plan_tier
+            if grant_early_adopter and not already_ea:
+                used = int(
+                    (
+                        await session.execute(
+                            text(
+                                "SELECT COUNT(*)::int FROM public.cardioasist_users "
+                                "WHERE is_early_adopter = true"
+                            )
+                        )
+                    ).scalar_one()
+                )
+                if used < int(max_early_slots):
+                    effective_ea = True
+                    effective_plan = "early_adopter"
+                elif effective_plan == "early_adopter":
+                    raise ValueError("Los 50 cupos Early Adopter ya están agotados.")
+
+            # Calcular nuevo vencimiento acumulando si aún tiene suscripción vigente
+            upd = (
+                await session.execute(
+                    text(
+                        "UPDATE public.cardioasist_users "
+                        "SET plan_tier = :plan_tier, "
+                        "billing_cycle = :billing_cycle, "
+                        "is_early_adopter = :is_ea, "
+                        "subscription_expires_at = "
+                        "GREATEST(COALESCE(subscription_expires_at, now()), now()) "
+                        "+ make_interval(days => :days), "
+                        "updated_at = now() "
+                        "WHERE id = :uid "
+                        "RETURNING subscription_expires_at"
+                    ),
+                    {
+                        "uid": int(user_id),
+                        "plan_tier": effective_plan,
+                        "billing_cycle": billing_cycle,
+                        "is_ea": effective_ea,
+                        "days": int(duration_days),
+                    },
+                )
+            ).first()
+            period_end = upd._mapping["subscription_expires_at"]
+
+            sub_row = (
+                await session.execute(
+                    text(
+                        "INSERT INTO public.cardioasist_subscriptions "
+                        "(user_id, plan_tier, billing_cycle, payment_method, payment_reference, "
+                        "amount_usd, amount_ves, bcv_rate, currency, status, period_end, "
+                        "payer_wallet, meta) "
+                        "VALUES (:user_id, :plan_tier, :billing_cycle, :payment_method, "
+                        ":payment_reference, :amount_usd, :amount_ves, :bcv_rate, :currency, "
+                        "'confirmed', :period_end, :payer_wallet, CAST(:meta AS jsonb)) "
+                        "RETURNING *"
+                    ),
+                    {
+                        "user_id": int(user_id),
+                        "plan_tier": effective_plan,
+                        "billing_cycle": billing_cycle,
+                        "payment_method": payment_method,
+                        "payment_reference": payment_reference.strip(),
+                        "amount_usd": round(float(amount_usd), 2),
+                        "amount_ves": round(float(amount_ves), 2)
+                        if amount_ves is not None
+                        else None,
+                        "bcv_rate": round(float(bcv_rate), 4) if bcv_rate is not None else None,
+                        "currency": currency.strip().upper(),
+                        "period_end": period_end,
+                        "payer_wallet": payer_wallet,
+                        "meta": json.dumps(meta or {}, ensure_ascii=False),
+                    },
+                )
+            ).first()
+            await session.commit()
+            return _row_to_dict(sub_row)
+
+    async def list_subscriptions_summary(
+        self, *, days: int = 30, limit: int = 50
+    ) -> dict[str, Any]:
+        sql_tot = text(
+            "SELECT COUNT(*)::int AS sub_count, "
+            "COALESCE(SUM(amount_usd), 0)::float AS total_usd "
+            "FROM public.cardioasist_subscriptions "
+            "WHERE status = 'confirmed' AND created_at >= now() - make_interval(days => :days)"
+        )
+        sql_recent = text(
+            "SELECT s.id, s.user_id, u.username, u.display_name, s.plan_tier, "
+            "s.billing_cycle, s.payment_method, s.payment_reference, s.amount_usd, "
+            "s.amount_ves, s.bcv_rate, s.currency, s.status, s.period_end, s.created_at "
+            "FROM public.cardioasist_subscriptions s "
+            "JOIN public.cardioasist_users u ON u.id = s.user_id "
+            "ORDER BY s.created_at DESC, s.id DESC LIMIT :limit"
+        )
+        async with self._session_factory() as session:
+            tot_row = (await session.execute(sql_tot, {"days": int(days)})).first()
+            recent_rows = (await session.execute(sql_recent, {"limit": int(limit)})).all()
+        totals = _row_to_dict(tot_row) if tot_row else {"sub_count": 0, "total_usd": 0.0}
+        return {
+            "window_days": int(days),
+            "totals": totals,
+            "recent_subscriptions": [_row_to_dict(r) for r in recent_rows],
+        }
 
     async def update_password(
         self,

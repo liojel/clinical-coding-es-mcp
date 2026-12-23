@@ -151,6 +151,20 @@
     $("mode-colleague-btn").classList.toggle("active", !isClin);
     $("clinical-login-form").hidden = !isClin;
     $("login-form").hidden = isClin;
+    ["clinical-register-form", "clinical-forgot-form", "clinical-reset-form"].forEach((id) => {
+      const node = $(id);
+      if (node) node.hidden = true;
+    });
+    $("login-error").hidden = true;
+  }
+
+  function showClinicalSubform(formId) {
+    setAuthMode("clinical");
+    $("clinical-login-form").hidden = formId !== "clinical-login-form";
+    ["clinical-register-form", "clinical-forgot-form", "clinical-reset-form"].forEach((id) => {
+      const node = $(id);
+      if (node) node.hidden = id !== formId;
+    });
     $("login-error").hidden = true;
   }
 
@@ -193,6 +207,10 @@
       setSessionMeta(merged);
       if (window.CardioAsistClinical) window.CardioAsistClinical.onEnter(merged);
     },
+    openAuthSubform(formId) {
+      showAuth("");
+      showClinicalSubform(formId);
+    },
   };
 
   async function apiFetch(url, options = {}) {
@@ -226,6 +244,32 @@
 
   async function bootstrapAuth() {
     const hash = window.location.hash || "";
+    const resetMatch = hash.match(/reset=([^&]+)/);
+    if (resetMatch && resetMatch[1]) {
+      const rtok = decodeURIComponent(resetMatch[1]);
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      if (window.CardioAsistClinical && window.CardioAsistClinical.setResetToken) {
+        window.CardioAsistClinical.setResetToken(rtok);
+      }
+      showAuth("");
+      showClinicalSubform("clinical-reset-form");
+      return;
+    }
+
+    const ssoMatch = hash.match(/sso=([^&]+)/);
+    if (ssoMatch && ssoMatch[1] && window.CardioAsistClinical && window.CardioAsistClinical.ssoLogin) {
+      const stok = decodeURIComponent(ssoMatch[1]);
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      try {
+        const user = await window.CardioAsistClinical.ssoLogin(stok);
+        showApp({ ...user, mode: "clinical" });
+        return;
+      } catch (err) {
+        showAuth(err.message);
+        return;
+      }
+    }
+
     const inviteMatch = hash.match(/invite=([^&]+)/);
     if (inviteMatch && inviteMatch[1]) {
       const token = decodeURIComponent(inviteMatch[1]);
@@ -571,8 +615,13 @@
   }
 
   // Bindings
-  $("mode-clinical-btn").addEventListener("click", () => setAuthMode("clinical"));
+  $("mode-clinical-btn").addEventListener("click", () => showClinicalSubform("clinical-login-form"));
   $("mode-colleague-btn").addEventListener("click", () => setAuthMode("colleague"));
+  $("open-register-btn").addEventListener("click", () => showClinicalSubform("clinical-register-form"));
+  $("open-forgot-btn").addEventListener("click", () => showClinicalSubform("clinical-forgot-form"));
+  $("reg-back-btn").addEventListener("click", () => showClinicalSubform("clinical-login-form"));
+  $("forgot-back-btn").addEventListener("click", () => showClinicalSubform("clinical-login-form"));
+  $("reset-back-btn").addEventListener("click", () => showClinicalSubform("clinical-login-form"));
 
   $("clinical-login-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();

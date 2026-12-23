@@ -640,3 +640,8 @@ textarea {
   .filter-grid input { grid-column: 1 / -1; }
   .form-grid { grid-template-columns: 1fr; }
 }
+
+.auth-links { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; }
+.link-btn { background: none; border: 0; color: var(--cyan); font-size: 0.8rem; padding: 2px 0; cursor: pointer; text-decoration: underline; }
+.reg-row { display: grid; grid-template-columns: 76px 1fr; gap: 8px; }
+.plan-strip { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 7px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 0.78rem; color: var(--cyan); }

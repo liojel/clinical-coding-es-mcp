@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import secrets
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -14,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.config import Settings
-from app.exceptions import AppError, UnauthorizedError
+from app.exceptions import AppError, InvalidParameterError, UnauthorizedError
 from app.security import (
     CARDIOASIST_CLINICAL_COOKIE,
     CARDIOASIST_CLINICAL_COOKIE_PATH,
@@ -24,11 +25,32 @@ from app.security import (
     sign_clinical_session,
     verify_clinical_session,
 )
+from app.services.cardioasist_billing import (
+    CARDIOASIST_PLANS,
+    CYCLE_DAYS,
+    EARLY_ADOPTER_MAX_SLOTS,
+    TRIAL_CASE_LIMIT,
+    TRIAL_DAYS,
+    build_plans_catalog_response,
+    compute_user_entitlements,
+    fetch_pago_movil_info,
+    normalize_country,
+    normalize_email,
+    normalize_username,
+    reconcile_pago_movil_reference,
+    resolve_checkout_price,
+    send_clinical_telegram_alert,
+    send_password_reset_email,
+    validate_komodo_sso_token,
+    validate_license_number,
+)
 from app.services.cardioasist_export import (
     build_csv_export,
     build_csv_zip_export,
+    build_raw_json_export,
     build_xlsx_export,
 )
+from app.services.crypto_billing import verify_bsc_token_receipt
 from app.services.phi_crypto import (
     PhiCipher,
     hash_clinical_password,
@@ -46,8 +68,44 @@ CLINICAL_HEADERS: dict[str, str] = {
 
 
 class ClinicalLoginRequest(BaseModel):
-    username: str = Field(..., min_length=2, max_length=64)
+    username: str = Field(..., min_length=2, max_length=160)
     password: str = Field(..., min_length=8, max_length=200)
+
+
+class ClinicalRegisterRequest(BaseModel):
+    display_name: str = Field(..., min_length=3, max_length=140)
+    username: str = Field(..., min_length=3, max_length=48)
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=8, max_length=200)
+    country: str = Field(default="VE", min_length=2, max_length=2)
+    specialty: str = Field(default="Cirugía Cardiovascular", min_length=2, max_length=120)
+    license_number: str = Field(..., min_length=4, max_length=40)
+
+
+class ClinicalForgotPasswordRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=160)
+
+
+class ClinicalResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=200)
+    new_password: str = Field(..., min_length=8, max_length=200)
+
+
+class ClinicalSsoRequest(BaseModel):
+    sso_token: str = Field(..., min_length=16, max_length=4096)
+
+
+class SubscriptionPagoMovilRequest(BaseModel):
+    plan_tier: Literal["pro", "early_adopter", "resident"] = "early_adopter"
+    billing_cycle: Literal["monthly", "annual"] = "annual"
+    reference: str = Field(..., min_length=4, max_length=32)
+
+
+class SubscriptionCryptoRequest(BaseModel):
+    plan_tier: Literal["pro", "early_adopter", "resident"] = "early_adopter"
+    billing_cycle: Literal["monthly", "annual"] = "annual"
+    token: Literal["USDC", "USDT"] = "USDC"
+    tx_hash: str = Field(..., min_length=60, max_length=80)
 
 
 class ClinicalChangePasswordRequest(BaseModel):
@@ -294,21 +352,72 @@ def _get_repo_and_cipher(request: Request) -> tuple[Any, PhiCipher]:
     return repo, cipher
 
 
-def _user_public_dict(user: dict[str, Any], expires_at: str | None = None) -> dict[str, Any]:
+def _user_public_dict(
+    user: dict[str, Any],
+    *,
+    entitlements: dict[str, Any] | None = None,
+    expires_at: str | None = None,
+) -> dict[str, Any]:
     return {
         "authenticated": True,
         "user_id": int(user["id"]),
         "username": user["username"],
         "display_name": user["display_name"],
         "role": user["role"],
+        "email": user.get("email"),
+        "country": user.get("country") or "VE",
+        "specialty": user.get("specialty") or "Cirugía Cardiovascular",
+        "license_number": user.get("license_number"),
+        "audit_status": user.get("audit_status") or "pending_audit",
+        "plan_tier": user.get("plan_tier") or "trial",
         "must_change_password": bool(user.get("must_change_password")),
         "linked_api_key_id": user.get("linked_api_key_id"),
         "expires_at": expires_at,
+        "entitlements": entitlements,
     }
 
 
-def _owner_scope(user: dict[str, Any]) -> int | None:
-    return None if user.get("role") == "admin" else int(user["id"])
+def _owner_scope(user: dict[str, Any]) -> int:
+    # Aislamiento estricto: cada médico solo ve, edita y exporta sus propios casos
+    return int(user["id"])
+
+
+async def _get_entitlements(repo: Any, user: dict[str, Any]) -> dict[str, Any]:
+    case_count = await repo.count_active_cases_for_user(int(user["id"]))
+    return compute_user_entitlements(user, case_count)
+
+
+def _issue_clinical_cookie_response(
+    *,
+    user: dict[str, Any],
+    entitlements: dict[str, Any],
+    cfg: Settings,
+    secret: str,
+    status_code: int = 200,
+    extra: dict[str, Any] | None = None,
+) -> JSONResponse:
+    token, exp = sign_clinical_session(
+        user_id=int(user["id"]),
+        username=str(user["username"]),
+        role=str(user["role"]),
+        secret=secret,
+        ttl_seconds=cfg.cardioasist_clinical_session_ttl_seconds,
+    )
+    exp_iso = datetime.fromtimestamp(exp, tz=UTC).isoformat()
+    body = _user_public_dict(user, entitlements=entitlements, expires_at=exp_iso)
+    if extra:
+        body.update(extra)
+    resp = JSONResponse(status_code=status_code, content=body, headers=CLINICAL_HEADERS)
+    resp.set_cookie(
+        key=CARDIOASIST_CLINICAL_COOKIE,
+        value=token,
+        max_age=max(300, min(86400, int(cfg.cardioasist_clinical_session_ttl_seconds))),
+        path=CARDIOASIST_CLINICAL_COOKIE_PATH,
+        httponly=True,
+        secure=cfg.cardioasist_cookie_secure,
+        samesite="strict",
+    )
+    return resp
 
 
 async def require_clinical_auth(request: Request) -> dict[str, Any]:
@@ -328,8 +437,12 @@ async def require_clinical_auth(request: Request) -> dict[str, Any]:
     if claims is None:
         raise UnauthorizedError("Sesión clínica inválida o expirada.")
     user = await repo.get_user_by_id(int(claims["user_id"]))
-    if user is None or not user.get("is_active"):
-        raise UnauthorizedError("Cuenta clínica inactiva o inexistente.")
+    if (
+        user is None
+        or not user.get("is_active")
+        or str(user.get("audit_status") or "") == "suspended"
+    ):
+        raise UnauthorizedError("Cuenta clínica suspendida, inactiva o inexistente.")
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not _is_allowed_origin(
         request, cfg
     ):
@@ -427,10 +540,11 @@ async def clinical_login(payload: ClinicalLoginRequest, request: Request) -> JSO
             status_code=503,
         )
 
-    user = await repo.get_user_by_username(payload.username)
+    user = await repo.get_user_by_identifier(payload.username)
     ok = (
         user is not None
         and bool(user.get("is_active"))
+        and str(user.get("audit_status") or "") != "suspended"
         and verify_clinical_password(payload.password, user.get("password_hash"))
     )
     if not ok:
@@ -482,37 +596,283 @@ async def clinical_login(payload: ClinicalLoginRequest, request: Request) -> JSO
             meta={},
         )
     )
-
-    token, exp = sign_clinical_session(
-        user_id=int(user["id"]),
-        username=str(user["username"]),
-        role=str(user["role"]),
+    entitlements = await _get_entitlements(repo, user)
+    return _issue_clinical_cookie_response(
+        user=user,
+        entitlements=entitlements,
+        cfg=cfg,
         secret=secret,
-        ttl_seconds=cfg.cardioasist_clinical_session_ttl_seconds,
     )
-    exp_iso = datetime.fromtimestamp(exp, tz=UTC).isoformat()
-    resp = JSONResponse(
+
+
+@router.post("/v1/cardioasist/clinical/register")
+async def clinical_register(
+    payload: ClinicalRegisterRequest,
+    request: Request,
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    if not _is_allowed_origin(request, cfg):
+        raise AppError(code="CSRF_ORIGIN_DENIED", message="Origen no autorizado.", status_code=403)
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El registro clínico no está disponible.",
+            status_code=503,
+        )
+    secret = resolve_clinical_session_secret(cfg.cardioasist_clinical_session_secret, cfg.api_key)
+    if not secret:
+        raise AppError(
+            code="CLINICAL_SESSION_NOT_CONFIGURED",
+            message="La sesión clínica no está configurada.",
+            status_code=503,
+        )
+
+    username = normalize_username(payload.username)
+    email = normalize_email(payload.email)
+    country = normalize_country(payload.country)
+    license_number = validate_license_number(payload.license_number)
+    display_name = payload.display_name.strip()
+    specialty = payload.specialty.strip()
+
+    if await repo.get_user_by_username(username) is not None:
+        raise AppError(
+            code="USERNAME_EXISTS",
+            message="Ese nombre de usuario ya está registrado.",
+            status_code=409,
+        )
+    if await repo.get_user_by_email(email) is not None:
+        raise AppError(
+            code="EMAIL_EXISTS",
+            message="Ese correo electrónico ya está registrado.",
+            status_code=409,
+        )
+    if await repo.get_user_by_license(country, license_number) is not None:
+        raise AppError(
+            code="LICENSE_EXISTS",
+            message="Ese número de colegiado ya está registrado para ese país.",
+            status_code=409,
+        )
+
+    trial_limit = int(cfg.cardioasist_trial_case_limit or TRIAL_CASE_LIMIT)
+    trial_days = int(cfg.cardioasist_trial_days or TRIAL_DAYS)
+    trial_ends = datetime.now(UTC) + timedelta(days=trial_days)
+
+    user = await repo.create_user(
+        username=username,
+        display_name=display_name,
+        password_hash=hash_clinical_password(payload.password),
+        role="surgeon",
+        must_change_password=False,
+        email=email,
+        country=country,
+        specialty=specialty,
+        license_number=license_number,
+        audit_status="pending_audit",
+        plan_tier="trial",
+        trial_case_limit=trial_limit,
+        trial_ends_at=trial_ends,
+    )
+    asyncio.create_task(
+        repo.record_audit(
+            user_id=int(user["id"]),
+            action="user_register",
+            client_ip_hash=_ip_hash(get_real_client_ip(request)),
+            meta={"country": country, "plan_tier": "trial"},
+        )
+    )
+    asyncio.create_task(
+        send_clinical_telegram_alert(
+            cfg,
+            "🩺 [NUEVO REGISTRO · CardioAsist v2]\n"
+            f"Usuario: {username} ({display_name})\n"
+            f"País: {country} | Colegiado: {license_number}\n"
+            f"Especialidad: {specialty}\n"
+            f"Estado: pending_audit (Prueba {trial_limit} casos / {trial_days}d)\n"
+            f"Auditar en: {cfg.public_base_url.rstrip('/')}/ops/",
+        )
+    )
+    entitlements = compute_user_entitlements(user, 0)
+    return _issue_clinical_cookie_response(
+        user=user,
+        entitlements=entitlements,
+        cfg=cfg,
+        secret=secret,
+        status_code=201,
+        extra={"registered": True},
+    )
+
+
+@router.post("/v1/cardioasist/clinical/forgot-password")
+async def clinical_forgot_password(
+    payload: ClinicalForgotPasswordRequest,
+    request: Request,
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    if not _is_allowed_origin(request, cfg):
+        raise AppError(code="CSRF_ORIGIN_DENIED", message="Origen no autorizado.", status_code=403)
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is not None:
+        user = await repo.get_user_by_identifier(payload.identifier)
+        if (
+            user is not None
+            and bool(user.get("is_active"))
+            and str(user.get("audit_status") or "") != "suspended"
+            and user.get("email")
+        ):
+            raw_token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+            exp = datetime.now(UTC) + timedelta(minutes=15)
+            await repo.create_password_reset_token(
+                user_id=int(user["id"]),
+                token_hash=token_hash,
+                issued_by="self",
+                expires_at=exp,
+            )
+            reset_url = f"{cfg.public_base_url.rstrip('/')}/cardioasist/#reset={raw_token}"
+            http_client = getattr(request.app.state, "billing_http_client", None)
+            await send_password_reset_email(
+                settings=cfg,
+                to_email=str(user["email"]),
+                display_name=str(user["display_name"]),
+                reset_url=reset_url,
+                http_client=http_client,
+            )
+            asyncio.create_task(
+                repo.record_audit(
+                    user_id=int(user["id"]),
+                    action="password_reset_requested",
+                    client_ip_hash=_ip_hash(get_real_client_ip(request)),
+                    meta={"issued_by": "self"},
+                )
+            )
+    return JSONResponse(
         status_code=200,
-        content=_user_public_dict(user, expires_at=exp_iso),
+        content={
+            "requested": True,
+            "message": (
+                "Si la cuenta existe y tiene correo registrado, "
+                "enviamos un enlace de restablecimiento (válido 15 minutos)."
+            ),
+        },
         headers=CLINICAL_HEADERS,
     )
-    resp.set_cookie(
-        key=CARDIOASIST_CLINICAL_COOKIE,
-        value=token,
-        max_age=max(300, min(86400, int(cfg.cardioasist_clinical_session_ttl_seconds))),
-        path=CARDIOASIST_CLINICAL_COOKIE_PATH,
-        httponly=True,
-        secure=cfg.cardioasist_cookie_secure,
-        samesite="strict",
+
+
+@router.post("/v1/cardioasist/clinical/reset-password")
+async def clinical_reset_password(
+    payload: ClinicalResetPasswordRequest,
+    request: Request,
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    if not _is_allowed_origin(request, cfg):
+        raise AppError(code="CSRF_ORIGIN_DENIED", message="Origen no autorizado.", status_code=403)
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El registro clínico no está disponible.",
+            status_code=503,
+        )
+    token_hash = hashlib.sha256(payload.token.strip().encode("utf-8")).hexdigest()
+    consumed = await repo.consume_password_reset_token(token_hash)
+    if consumed is None:
+        raise AppError(
+            code="RESET_TOKEN_INVALID",
+            message="El enlace de restablecimiento es inválido, expiró o ya fue usado.",
+            status_code=400,
+        )
+    await repo.update_password(
+        int(consumed["user_id"]),
+        hash_clinical_password(payload.new_password),
+        must_change_password=False,
     )
-    return resp
+    asyncio.create_task(
+        repo.record_audit(
+            user_id=int(consumed["user_id"]),
+            action="password_reset_completed",
+            client_ip_hash=_ip_hash(get_real_client_ip(request)),
+            meta={"issued_by": consumed.get("issued_by")},
+        )
+    )
+    return JSONResponse(
+        status_code=200,
+        content={"reset": True, "message": "Contraseña actualizada. Ya puedes iniciar sesión."},
+        headers=CLINICAL_HEADERS,
+    )
+
+
+@router.post("/v1/cardioasist/clinical/sso")
+async def clinical_sso_login(
+    payload: ClinicalSsoRequest,
+    request: Request,
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    if not _is_allowed_origin(request, cfg):
+        raise AppError(code="CSRF_ORIGIN_DENIED", message="Origen no autorizado.", status_code=403)
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El registro clínico no está disponible.",
+            status_code=503,
+        )
+    claims = validate_komodo_sso_token(payload.sso_token, cfg.komodo_sso_secret)
+    if claims is None:
+        raise UnauthorizedError("Token SSO Komodo inválido, expirado o reutilizado.")
+    user = await repo.get_user_by_komodo_link(
+        phone=str(claims.get("phone") or ""),
+        username=str(claims.get("username") or claims.get("user") or ""),
+    )
+    if user is None:
+        raise AppError(
+            code="SSO_ACCOUNT_NOT_LINKED",
+            message=(
+                "Tu cuenta Komodo aún no está vinculada a una cuenta médica de CardioAsist. "
+                "Regístrate con tu número de colegiado o pide vinculación en /ops/."
+            ),
+            status_code=403,
+        )
+    if not bool(user.get("is_active")) or str(user.get("audit_status") or "") == "suspended":
+        raise UnauthorizedError("La cuenta clínica vinculada está suspendida o inactiva.")
+    secret = resolve_clinical_session_secret(cfg.cardioasist_clinical_session_secret, cfg.api_key)
+    if not secret:
+        raise AppError(
+            code="CLINICAL_SESSION_NOT_CONFIGURED",
+            message="La sesión clínica no está configurada.",
+            status_code=503,
+        )
+    await repo.touch_last_login(int(user["id"]))
+    asyncio.create_task(
+        repo.record_audit(
+            user_id=int(user["id"]),
+            action="login_sso_komodo",
+            client_ip_hash=_ip_hash(get_real_client_ip(request)),
+            meta={},
+        )
+    )
+    entitlements = await _get_entitlements(repo, user)
+    return _issue_clinical_cookie_response(
+        user=user,
+        entitlements=entitlements,
+        cfg=cfg,
+        secret=secret,
+        extra={"sso": True},
+    )
 
 
 @router.get("/v1/cardioasist/clinical/me")
-async def clinical_me(user: dict[str, Any] = Depends(require_clinical_auth)) -> JSONResponse:
+async def clinical_me(
+    request: Request,
+    user: dict[str, Any] = Depends(require_clinical_auth),
+) -> JSONResponse:
+    repo = request.app.state.cardioasist_repo
+    entitlements = await _get_entitlements(repo, user)
     return JSONResponse(
         status_code=200,
-        content=_user_public_dict(user, expires_at=user.get("_session_expires_at")),
+        content=_user_public_dict(
+            user, entitlements=entitlements, expires_at=user.get("_session_expires_at")
+        ),
         headers=CLINICAL_HEADERS,
     )
 
@@ -547,30 +907,15 @@ async def clinical_change_password(
         client_ip_hash=_ip_hash(get_real_client_ip(request)),
     )
     secret = resolve_clinical_session_secret(cfg.cardioasist_clinical_session_secret, cfg.api_key)
-    token, exp = sign_clinical_session(
-        user_id=int(user["id"]),
-        username=str(user["username"]),
-        role=str(user["role"]),
-        secret=secret,
-        ttl_seconds=cfg.cardioasist_clinical_session_ttl_seconds,
-    )
-    exp_iso = datetime.fromtimestamp(exp, tz=UTC).isoformat()
     user_updated = {**user, "must_change_password": False}
-    resp = JSONResponse(
-        status_code=200,
-        content={**_user_public_dict(user_updated, expires_at=exp_iso), "updated": True},
-        headers=CLINICAL_HEADERS,
+    entitlements = await _get_entitlements(repo, user_updated)
+    return _issue_clinical_cookie_response(
+        user=user_updated,
+        entitlements=entitlements,
+        cfg=cfg,
+        secret=secret,
+        extra={"updated": True},
     )
-    resp.set_cookie(
-        key=CARDIOASIST_CLINICAL_COOKIE,
-        value=token,
-        max_age=max(300, min(86400, int(cfg.cardioasist_clinical_session_ttl_seconds))),
-        path=CARDIOASIST_CLINICAL_COOKIE_PATH,
-        httponly=True,
-        secure=cfg.cardioasist_cookie_secure,
-        samesite="strict",
-    )
-    return resp
 
 
 # ----------------------------------------------------------------------
@@ -629,6 +974,36 @@ async def create_case(
     user: dict[str, Any] = Depends(require_clinical_auth),
 ) -> JSONResponse:
     repo, cipher = _get_repo_and_cipher(request)
+    ent = await _get_entitlements(repo, user)
+    if not ent["can_create_case"]:
+        reason = ent.get("block_reason")
+        if reason == "TRIAL_CASE_LIMIT":
+            msg = (
+                f"Alcanzaste el límite de {ent['case_limit']} casos del plan Prueba. "
+                "Tus casos siguen accesibles; actualiza tu plan para cargar casos ilimitados."
+            )
+        elif reason == "TRIAL_EXPIRED":
+            msg = (
+                "Tu periodo de Prueba de 30 días venció. "
+                "Tus casos siguen accesibles; actualiza tu plan para crear nuevos registros."
+            )
+        else:
+            msg = (
+                "Tu suscripción venció. Tus casos siguen accesibles; "
+                "renueva tu plan para crear nuevos registros."
+            )
+        raise AppError(
+            code="UPGRADE_REQUIRED",
+            message=msg,
+            status_code=402,
+            details={
+                "reason": reason,
+                "case_count": ent["case_count"],
+                "case_limit": ent["case_limit"],
+                "trial_ends_at": ent["trial_ends_at"],
+                "plan_tier": ent["plan_tier"],
+            },
+        )
     case_code = await repo.reserve_next_case_code(payload.surgery_date.year)
     raw = payload.model_dump()
 
@@ -857,19 +1232,38 @@ async def get_clinical_stats(
             message="El registro clínico no está disponible.",
             status_code=503,
         )
+    ent = await _get_entitlements(repo, user)
     stats = await repo.get_stats(
         owner_user_id=_owner_scope(user),
         branch=branch,
         date_from=date_from,
         date_to=date_to,
     )
+    if not ent["can_advanced_stats"]:
+        mort = stats.get("mortality") or {}
+        stats = {
+            **stats,
+            "advanced_locked": True,
+            "mortality": {
+                "evaluated_n": mort.get("evaluated_n", 0),
+                "observed_n": mort.get("observed_n", 0),
+                "observed_30d_pct": mort.get("observed_30d_pct"),
+                "expected_euroscore2_avg_pct": None,
+                "oe_evaluated_n": 0,
+                "oe_ratio": None,
+            },
+            "complication_rates_pct": {},
+            "durations": {},
+        }
+    else:
+        stats = {**stats, "advanced_locked": False}
     return JSONResponse(status_code=200, content=stats, headers=CLINICAL_HEADERS)
 
 
 @router.get("/v1/cardioasist/export")
 async def export_anonymized_dataset(
     request: Request,
-    format: Literal["xlsx", "csv", "zip"] = Query(default="xlsx"),
+    format: Literal["xlsx", "csv", "zip", "json"] = Query(default="xlsx"),
     branch: Literal["cardiac", "vascular"] | None = Query(default=None),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
@@ -882,6 +1276,18 @@ async def export_anonymized_dataset(
             message="El registro clínico no está disponible.",
             status_code=503,
         )
+    ent = await _get_entitlements(repo, user)
+    if format in {"xlsx", "zip"} and not ent["can_scientific_export"]:
+        raise AppError(
+            code="SCIENTIFIC_EXPORT_LOCKED",
+            message=(
+                "La exportación científica (.xlsx / .zip con diccionario SPSS/R/Jamovi) "
+                "requiere plan activo. En Prueba siempre tienes respaldo plano CSV/JSON."
+            ),
+            status_code=402,
+            details={"format": format, "plan_tier": ent["plan_tier"]},
+        )
+
     owner = _owner_scope(user)
     cases = await repo.list_cases_for_export(
         owner_user_id=owner, branch=branch, date_from=date_from, date_to=date_to
@@ -899,6 +1305,10 @@ async def export_anonymized_dataset(
         buf = build_csv_zip_export(cases, followups)
         media_type = "application/zip"
         filename = f"cardioasist_anon_{stamp}_csv_dict.zip"
+    elif format == "json":
+        buf = build_raw_json_export(cases, followups)
+        media_type = "application/json; charset=utf-8"
+        filename = f"cardioasist_backup_{stamp}.json"
     else:
         buf = build_csv_export(cases, followups)
         media_type = "text/csv; charset=utf-8"
@@ -918,4 +1328,232 @@ async def export_anonymized_dataset(
         _stream_spooled_file(buf),
         media_type=media_type,
         headers=headers,
+    )
+
+
+# ----------------------------------------------------------------------
+# Monetización Bloque 2 — Suscripciones sin PayPal (BDV BCV + USDC/USDT)
+# ----------------------------------------------------------------------
+@router.get("/v1/cardioasist/subscription/plans")
+async def get_subscription_plans(
+    request: Request,
+    user: dict[str, Any] = Depends(require_clinical_auth),
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    repo = request.app.state.cardioasist_repo
+    ent = await _get_entitlements(repo, user)
+    ea_used = await repo.count_early_adopters()
+    return JSONResponse(
+        status_code=200,
+        content=build_plans_catalog_response(
+            user=user,
+            entitlements=ent,
+            early_adopter_used=ea_used,
+            settings=cfg,
+        ),
+        headers=CLINICAL_HEADERS,
+    )
+
+
+@router.get("/v1/cardioasist/subscription/pago-movil/info")
+async def get_subscription_pago_movil_info(
+    request: Request,
+    user: dict[str, Any] = Depends(require_clinical_auth),
+) -> JSONResponse:
+    del user
+    cfg: Settings = request.app.state.settings
+    http_client = getattr(request.app.state, "billing_http_client", None)
+    info = await fetch_pago_movil_info(cfg, http_client=http_client)
+    rate = float(info.get("bcv_usd_rate") or 0)
+    amounts_ves: dict[str, dict[str, float]] = {}
+    if rate > 0:
+        for tier in ("early_adopter", "pro", "resident"):
+            amounts_ves[tier] = {
+                "monthly": round(CARDIOASIST_PLANS[tier]["monthly_usd"] * rate, 2),
+                "annual": round(CARDIOASIST_PLANS[tier]["annual_usd"] * rate, 2),
+            }
+    return JSONResponse(
+        status_code=200,
+        content={**info, "amounts_ves": amounts_ves},
+        headers=CLINICAL_HEADERS,
+    )
+
+
+@router.post("/v1/cardioasist/subscription/pago-movil/verify")
+async def verify_subscription_pago_movil(
+    payload: SubscriptionPagoMovilRequest,
+    request: Request,
+    user: dict[str, Any] = Depends(require_clinical_auth),
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    repo = request.app.state.cardioasist_repo
+    http_client = getattr(request.app.state, "billing_http_client", None)
+
+    ea_used = await repo.count_early_adopters()
+    max_ea = int(cfg.cardioasist_early_adopter_max_slots or EARLY_ADOPTER_MAX_SLOTS)
+    eff_plan, price_usd, grant_ea = resolve_checkout_price(
+        requested_plan=payload.plan_tier,
+        billing_cycle=payload.billing_cycle,
+        user=user,
+        early_adopter_used=ea_used,
+        max_early_slots=max_ea,
+    )
+
+    clean_ref = "".join(ch for ch in payload.reference if ch.isdigit())
+    if len(clean_ref) < 4:
+        raise InvalidParameterError("La referencia debe tener al menos 4 dígitos.")
+    sub_ref = f"pm:{clean_ref}"
+    if await repo.subscription_reference_exists(sub_ref):
+        raise AppError(
+            code="REFERENCE_ALREADY_USED",
+            message="Esta referencia de Pago Móvil ya fue utilizada.",
+            status_code=409,
+        )
+
+    info = await fetch_pago_movil_info(cfg, http_client=http_client)
+    bcv_rate = float(info.get("bcv_usd_rate") or 0)
+    rec = await reconcile_pago_movil_reference(
+        settings=cfg,
+        reference=clean_ref,
+        amount_usd=price_usd,
+        bcv_rate=bcv_rate,
+        user_id=int(user["id"]),
+        username=str(user["username"]),
+        http_client=http_client,
+    )
+    if rec.get("status") == "pending":
+        return JSONResponse(
+            status_code=202,
+            content={
+                "activated": False,
+                "status": "pending",
+                "message": (
+                    "Pago aún no detectado en BDV. Si acabas de transferir, "
+                    "espera 15–30 segundos y vuelve a verificar."
+                ),
+            },
+            headers=CLINICAL_HEADERS,
+        )
+    if rec.get("status") != "success":
+        raise AppError(
+            code=str(rec.get("code") or "PAYMENT_NOT_VERIFIED"),
+            message=str(rec.get("message") or "No se pudo verificar el Pago Móvil BDV."),
+            status_code=400,
+        )
+
+    sub = await repo.activate_subscription(
+        user_id=int(user["id"]),
+        plan_tier=eff_plan,
+        billing_cycle=payload.billing_cycle,
+        payment_method="pago_movil_bdv",
+        payment_reference=sub_ref,
+        amount_usd=price_usd,
+        currency="VES",
+        duration_days=CYCLE_DAYS[payload.billing_cycle],
+        grant_early_adopter=grant_ea,
+        max_early_slots=max_ea,
+        amount_ves=float(rec.get("amount_ves") or round(price_usd * bcv_rate, 2)),
+        bcv_rate=bcv_rate,
+        meta={"bank_ref": clean_ref},
+    )
+    updated_user = await repo.get_user_by_id(int(user["id"])) or user
+    ent = await _get_entitlements(repo, updated_user)
+    asyncio.create_task(
+        send_clinical_telegram_alert(
+            cfg,
+            "💰 [SUSCRIPCIÓN BDV · CardioAsist v2]\n"
+            f"Usuario: {user['username']}\n"
+            f"Plan: {eff_plan} ({payload.billing_cycle})\n"
+            f"Monto: ${price_usd:.2f} (Bs. {sub.get('amount_ves')})\n"
+            f"Ref: {clean_ref}",
+        )
+    )
+    return JSONResponse(
+        status_code=200,
+        content={"activated": True, "subscription": sub, "entitlements": ent},
+        headers=CLINICAL_HEADERS,
+    )
+
+
+@router.post("/v1/cardioasist/subscription/crypto/verify")
+async def verify_subscription_crypto(
+    payload: SubscriptionCryptoRequest,
+    request: Request,
+    user: dict[str, Any] = Depends(require_clinical_auth),
+) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    repo = request.app.state.cardioasist_repo
+    billing_repo = getattr(request.app.state, "billing_repo", None)
+    http_client = getattr(request.app.state, "billing_http_client", None)
+
+    ea_used = await repo.count_early_adopters()
+    max_ea = int(cfg.cardioasist_early_adopter_max_slots or EARLY_ADOPTER_MAX_SLOTS)
+    eff_plan, price_usd, grant_ea = resolve_checkout_price(
+        requested_plan=payload.plan_tier,
+        billing_cycle=payload.billing_cycle,
+        user=user,
+        early_adopter_used=ea_used,
+        max_early_slots=max_ea,
+    )
+
+    tx_clean = payload.tx_hash.strip().lower()
+    sub_ref = f"bsc:{tx_clean}"
+    if await repo.subscription_reference_exists(sub_ref):
+        raise AppError(
+            code="TX_ALREADY_USED",
+            message="Esta transacción (tx_hash) ya fue utilizada en CardioAsist.",
+            status_code=409,
+        )
+    if billing_repo is not None and await billing_repo.tx_hash_exists(tx_clean):
+        raise AppError(
+            code="TX_ALREADY_USED",
+            message="Esta transacción (tx_hash) ya fue utilizada en otra orden.",
+            status_code=409,
+        )
+
+    contract = (
+        cfg.pay_usdc_bsc_contract if payload.token == "USDC" else cfg.pay_usdt_bsc_contract
+    )
+    payment_method = "bsc_usdc" if payload.token == "USDC" else "bsc_usdt"
+    verified = await verify_bsc_token_receipt(
+        tx_hash=tx_clean,
+        expected_wallet=cfg.pay_usdt_bsc_wallet,
+        min_amount_usd=price_usd,
+        contract=contract,
+        token_symbol=payload.token,
+        decimals=18,
+        rpc_urls=cfg.parsed_bsc_rpc_urls,
+        http_client=http_client,
+    )
+
+    sub = await repo.activate_subscription(
+        user_id=int(user["id"]),
+        plan_tier=eff_plan,
+        billing_cycle=payload.billing_cycle,
+        payment_method=payment_method,
+        payment_reference=sub_ref,
+        amount_usd=float(verified["amount_usd"]),
+        currency=payload.token,
+        duration_days=CYCLE_DAYS[payload.billing_cycle],
+        grant_early_adopter=grant_ea,
+        max_early_slots=max_ea,
+        payer_wallet=verified.get("payer_wallet"),
+        meta={"block_number": verified.get("block_number"), "token": payload.token},
+    )
+    updated_user = await repo.get_user_by_id(int(user["id"])) or user
+    ent = await _get_entitlements(repo, updated_user)
+    asyncio.create_task(
+        send_clinical_telegram_alert(
+            cfg,
+            f"💰 [SUSCRIPCIÓN {payload.token} BEP-20 · CardioAsist v2]\n"
+            f"Usuario: {user['username']}\n"
+            f"Plan: {eff_plan} ({payload.billing_cycle})\n"
+            f"Monto: {verified['amount_usd']:.2f} {payload.token}\n"
+            f"Tx: {tx_clean[:12]}...{tx_clean[-6:]}",
+        )
+    )
+    return JSONResponse(
+        status_code=200,
+        content={"activated": True, "subscription": sub, "entitlements": ent},
+        headers=CLINICAL_HEADERS,
     )

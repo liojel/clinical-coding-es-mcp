@@ -218,21 +218,97 @@ CREATE INDEX IF NOT EXISTS idx_api_usage_daily_date
 CREATE INDEX IF NOT EXISTS idx_api_usage_daily_key_date
     ON public.api_usage_daily (api_key_id, usage_date DESC);
 
--- CardioAsist v2 — Registro Quirúrgico Cardiovascular + Auditoría Cero-PHI (Migración 004)
+-- CardioAsist v2 — Registro Quirúrgico Cardiovascular + Auditoría Cero-PHI (Migraciones 004 y 005)
 CREATE TABLE IF NOT EXISTS public.cardioasist_users (
-    id                   bigserial PRIMARY KEY,
-    username             text NOT NULL UNIQUE,
-    display_name         text NOT NULL,
-    role                 text NOT NULL DEFAULT 'surgeon'
-                         CHECK (role IN ('surgeon', 'researcher', 'admin')),
-    password_hash        text NOT NULL,
-    linked_api_key_id    bigint REFERENCES public.api_keys(id) ON DELETE SET NULL,
-    is_active            boolean NOT NULL DEFAULT true,
-    must_change_password boolean NOT NULL DEFAULT false,
-    last_login_at        timestamptz,
-    created_at           timestamptz NOT NULL DEFAULT now(),
-    updated_at           timestamptz NOT NULL DEFAULT now()
+    id                      bigserial PRIMARY KEY,
+    username                text NOT NULL UNIQUE,
+    display_name            text NOT NULL,
+    role                    text NOT NULL DEFAULT 'surgeon'
+                            CHECK (role IN ('surgeon', 'researcher', 'admin', 'superadmin')),
+    password_hash           text NOT NULL,
+    linked_api_key_id       bigint REFERENCES public.api_keys(id) ON DELETE SET NULL,
+    is_active               boolean NOT NULL DEFAULT true,
+    must_change_password    boolean NOT NULL DEFAULT false,
+    email                   text,
+    country                 text NOT NULL DEFAULT 'VE',
+    specialty               text NOT NULL DEFAULT 'Cirugía Cardiovascular',
+    license_number          text,
+    audit_status            text NOT NULL DEFAULT 'pending_audit'
+                            CHECK (audit_status IN ('pending_audit', 'approved', 'resident_verified', 'suspended')),
+    plan_tier               text NOT NULL DEFAULT 'trial'
+                            CHECK (plan_tier IN ('founder_courtesy', 'trial', 'resident', 'early_adopter', 'pro')),
+    billing_cycle           text
+                            CHECK (billing_cycle IS NULL OR billing_cycle IN ('monthly', 'annual')),
+    is_early_adopter        boolean NOT NULL DEFAULT false,
+    trial_case_limit        integer NOT NULL DEFAULT 5 CHECK (trial_case_limit >= 0),
+    trial_ends_at           timestamptz,
+    subscription_expires_at timestamptz,
+    audit_notes             text,
+    komodo_username         text,
+    komodo_phone            text,
+    last_login_at           timestamptz,
+    created_at              timestamptz NOT NULL DEFAULT now(),
+    updated_at              timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_users_email_lower
+    ON public.cardioasist_users (lower(email))
+    WHERE email IS NOT NULL AND btrim(email) <> '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_users_license_norm
+    ON public.cardioasist_users (
+        upper(country),
+        upper(regexp_replace(license_number, '[^A-Za-z0-9]', '', 'g'))
+    )
+    WHERE license_number IS NOT NULL AND btrim(license_number) <> '';
+
+CREATE INDEX IF NOT EXISTS idx_ca_users_audit_plan
+    ON public.cardioasist_users (audit_status, plan_tier);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_users_komodo_phone
+    ON public.cardioasist_users (komodo_phone)
+    WHERE komodo_phone IS NOT NULL AND btrim(komodo_phone) <> '';
+
+CREATE TABLE IF NOT EXISTS public.cardioasist_password_resets (
+    id         bigserial PRIMARY KEY,
+    user_id    bigint NOT NULL REFERENCES public.cardioasist_users(id) ON DELETE CASCADE,
+    token_hash char(64) NOT NULL UNIQUE,
+    issued_by  text NOT NULL DEFAULT 'self' CHECK (issued_by IN ('self', 'admin')),
+    expires_at timestamptz NOT NULL,
+    used_at    timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ca_pwd_resets_user
+    ON public.cardioasist_password_resets (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.cardioasist_subscriptions (
+    id                bigserial PRIMARY KEY,
+    user_id           bigint NOT NULL REFERENCES public.cardioasist_users(id) ON DELETE CASCADE,
+    plan_tier         text NOT NULL CHECK (plan_tier IN ('resident', 'early_adopter', 'pro')),
+    billing_cycle     text NOT NULL CHECK (billing_cycle IN ('monthly', 'annual')),
+    payment_method    text NOT NULL CHECK (
+        payment_method IN ('pago_movil_bdv', 'bsc_usdc', 'bsc_usdt', 'depay_web3', 'admin_grant')
+    ),
+    payment_reference text NOT NULL UNIQUE,
+    amount_usd        numeric(10,2) NOT NULL CHECK (amount_usd >= 0),
+    amount_ves        numeric(14,2),
+    bcv_rate          numeric(12,4),
+    currency          text NOT NULL,
+    status            text NOT NULL DEFAULT 'confirmed'
+                      CHECK (status IN ('pending', 'confirmed', 'rejected')),
+    period_start      timestamptz NOT NULL DEFAULT now(),
+    period_end        timestamptz NOT NULL,
+    payer_wallet      text,
+    meta              jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at        timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ca_subs_user
+    ON public.cardioasist_subscriptions (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ca_subs_created
+    ON public.cardioasist_subscriptions (created_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.cardioasist_case_counters (
     case_year  smallint PRIMARY KEY,
