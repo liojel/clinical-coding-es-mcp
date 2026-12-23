@@ -13,11 +13,11 @@ from fastapi.testclient import TestClient
 from app.clients.who_icd11 import WhoIcd11Client
 from app.config import Settings
 from app.main import create_app
+from app.repositories.cie10_repo import normalize_code_compact
+from app.services.coding_service import CodingService
 
 # Aislar suite pytest del respaldo .env local (si existe) para pruebas deterministas
 Settings.model_config["env_file"] = None
-from app.repositories.cie10_repo import normalize_code_compact
-from app.services.coding_service import CodingService
 
 
 def _strip_accents(value: str) -> str:
