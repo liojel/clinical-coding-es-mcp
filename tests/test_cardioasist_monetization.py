@@ -521,3 +521,43 @@ def test_mailjet_reset_ops_admin_and_komodo_sso() -> None:
 
         subs = c.get("/v1/admin/clinical/subscriptions", headers=hdr)
         assert subs.status_code == 200
+
+
+def test_bootstrap_returns_200_without_401_noise() -> None:
+    app, repo = _make_app()
+    repo.seed_user(
+        username="dra.boot",
+        password="BootPassword123!",
+        role="surgeon",
+        plan_tier="founder_courtesy",
+        audit_status="approved",
+    )
+    with TestClient(app, base_url="https://salud.komodohosting.cloud") as c:
+        # Sin sesión: bootstrap responde 200 (cero líneas rojas en consola)
+        b0 = c.get("/v1/cardioasist/bootstrap")
+        assert b0.status_code == 200
+        assert b0.json()["authenticated"] is False
+        assert b0.json()["mode"] is None
+        # /clinical/me y /session mantienen 401 intactos
+        assert c.get("/v1/cardioasist/clinical/me").status_code == 401
+        assert c.get("/v1/cardioasist/session").status_code == 401
+
+        # Con sesión clínica: bootstrap hidrata perfil + entitlements
+        assert (
+            c.post(
+                "/v1/cardioasist/clinical/login",
+                json={"username": "dra.boot", "password": "BootPassword123!"},
+            ).status_code
+            == 200
+        )
+        b1 = c.get("/v1/cardioasist/bootstrap")
+        assert b1.status_code == 200
+        assert b1.json()["authenticated"] is True
+        assert b1.json()["mode"] == "clinical"
+        assert b1.json()["clinical"]["username"] == "dra.boot"
+
+        # Tras logout vuelve a 200 authenticated=False
+        assert c.post("/v1/cardioasist/clinical/logout").status_code == 200
+        b2 = c.get("/v1/cardioasist/bootstrap")
+        assert b2.status_code == 200
+        assert b2.json()["authenticated"] is False

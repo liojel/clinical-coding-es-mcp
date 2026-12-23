@@ -616,6 +616,7 @@
       return user;
     },
     setResetToken(tok) { clinState.resetToken = tok || ""; },
+    hydrateUser(user) { clinState.active = true; clinState.user = user; },
     async logout() {
       clinState.active = false;
       clinState.user = null;

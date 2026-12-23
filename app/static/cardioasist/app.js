@@ -284,20 +284,24 @@
       }
     }
 
-    if (window.CardioAsistClinical) {
-      const clinUser = await window.CardioAsistClinical.checkSession();
-      if (clinUser) {
-        showApp({ ...clinUser, mode: "clinical" });
-        return;
-      }
-    }
-
     try {
-      const data = await apiFetch("/v1/cardioasist/session");
-      showApp(data);
-    } catch {
-      showAuth("");
-    }
+      const r = await fetch("/v1/cardioasist/bootstrap", { credentials: "same-origin" });
+      if (r.ok) {
+        const b = await r.json();
+        if (b.authenticated && b.mode === "clinical" && b.clinical) {
+          if (window.CardioAsistClinical && window.CardioAsistClinical.hydrateUser) {
+            window.CardioAsistClinical.hydrateUser(b.clinical);
+          }
+          showApp({ ...b.clinical, mode: "clinical" });
+          return;
+        }
+        if (b.authenticated && b.mode === "colleague" && b.colleague) {
+          showApp(b.colleague);
+          return;
+        }
+      }
+    } catch { /* noop */ }
+    showAuth("");
   }
 
   function switchTab(tab) {

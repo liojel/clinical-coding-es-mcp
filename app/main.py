@@ -321,7 +321,8 @@ def create_app(
         client_ip = get_real_client_ip(request)
         path = request.url.path
         is_clinical_route = (
-            path.startswith("/v1/cardioasist/clinical/")
+            path == "/v1/cardioasist/bootstrap"
+            or path.startswith("/v1/cardioasist/clinical/")
             or path.startswith("/v1/cardioasist/subscription")
             or path == "/v1/cardioasist/cases"
             or path.startswith("/v1/cardioasist/cases/")

@@ -14,15 +14,19 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.api.cardioasist import _is_expired_iso, _session_public_info
 from app.config import Settings
 from app.exceptions import AppError, InvalidParameterError, UnauthorizedError
 from app.security import (
     CARDIOASIST_CLINICAL_COOKIE,
     CARDIOASIST_CLINICAL_COOKIE_PATH,
+    CARDIOASIST_SESSION_COOKIE,
     ActiveDefenseGuard,
     get_real_client_ip,
     resolve_clinical_session_secret,
+    resolve_session_secret,
     sign_clinical_session,
+    verify_cardioasist_session,
     verify_clinical_session,
 )
 from app.services.cardioasist_billing import (
@@ -491,6 +495,93 @@ def _stream_spooled_file(buf: Any, chunk_size: int = 65536) -> Iterator[bytes]:
             yield chunk
     finally:
         buf.close()
+
+
+# ----------------------------------------------------------------------
+# Bootstrap unificado sin 401 (evita errores rojos en consola al abrir login)
+# ----------------------------------------------------------------------
+@router.get("/v1/cardioasist/bootstrap")
+async def cardioasist_bootstrap(request: Request) -> JSONResponse:
+    cfg: Settings = request.app.state.settings
+    clin_repo = getattr(request.app.state, "cardioasist_repo", None)
+    billing_repo = getattr(request.app.state, "billing_repo", None)
+
+    clear_clin = False
+    clear_col = False
+
+    clin_cookie = request.cookies.get(CARDIOASIST_CLINICAL_COOKIE)
+    if clin_cookie and clin_repo is not None:
+        clin_secret = resolve_clinical_session_secret(
+            cfg.cardioasist_clinical_session_secret, cfg.api_key
+        )
+        claims = verify_clinical_session(clin_cookie, clin_secret) if clin_secret else None
+        if claims is not None:
+            user = await clin_repo.get_user_by_id(int(claims["user_id"]))
+            if (
+                user is not None
+                and user.get("is_active")
+                and str(user.get("audit_status") or "") != "suspended"
+            ):
+                ent = await _get_entitlements(clin_repo, user)
+                exp_iso = datetime.fromtimestamp(int(claims["exp"]), tz=UTC).isoformat()
+                return JSONResponse(
+                    status_code=200,
+                    content={
+                        "authenticated": True,
+                        "mode": "clinical",
+                        "clinical": _user_public_dict(
+                            user, entitlements=ent, expires_at=exp_iso
+                        ),
+                        "colleague": None,
+                    },
+                    headers=CLINICAL_HEADERS,
+                )
+        clear_clin = True
+
+    col_cookie = request.cookies.get(CARDIOASIST_SESSION_COOKIE)
+    if col_cookie and billing_repo is not None:
+        col_secret = resolve_session_secret(cfg.cardioasist_session_secret, cfg.api_key)
+        col_claims = verify_cardioasist_session(col_cookie, col_secret) if col_secret else None
+        if col_claims is not None:
+            status = await billing_repo.get_api_key_by_id(int(col_claims["api_key_id"]))
+            if (
+                status is not None
+                and status.get("is_active")
+                and not _is_expired_iso(str(status.get("expires_at") or ""))
+            ):
+                return JSONResponse(
+                    status_code=200,
+                    content={
+                        "authenticated": True,
+                        "mode": "colleague",
+                        "clinical": None,
+                        "colleague": _session_public_info(status, cfg.notice),
+                    },
+                    headers=CLINICAL_HEADERS,
+                )
+        clear_col = True
+
+    resp = JSONResponse(
+        status_code=200,
+        content={
+            "authenticated": False,
+            "mode": None,
+            "clinical": None,
+            "colleague": None,
+        },
+        headers=CLINICAL_HEADERS,
+    )
+    if clear_clin:
+        _clear_clinical_cookie(resp, cfg)
+    if clear_col:
+        resp.delete_cookie(
+            key=CARDIOASIST_SESSION_COOKIE,
+            path="/",
+            httponly=True,
+            secure=cfg.cardioasist_cookie_secure,
+            samesite="strict",
+        )
+    return resp
 
 
 # ----------------------------------------------------------------------
