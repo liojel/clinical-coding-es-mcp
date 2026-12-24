@@ -445,7 +445,7 @@ def verify_clinical_session(token: str | None, secret: str) -> dict[str, Any] | 
         exp = int(data["exp"])
     except (ValueError, KeyError, TypeError, json.JSONDecodeError):
         return None
-    if uid <= 0 or not usr or role not in {"surgeon", "researcher", "admin"}:
+    if uid <= 0 or not usr or role not in {"surgeon", "researcher", "admin", "superadmin"}:
         return None
     if exp <= int(time.time()):
         return None

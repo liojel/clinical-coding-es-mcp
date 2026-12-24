@@ -188,8 +188,8 @@
     $("app-shell").hidden = false;
     renderFavs();
     if (isClinical && window.CardioAsistClinical) {
-      switchTab("registry");
       window.CardioAsistClinical.onEnter(info);
+      switchTab("registry");
     } else {
       switchTab("drugs");
     }

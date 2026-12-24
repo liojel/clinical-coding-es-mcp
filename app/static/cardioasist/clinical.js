@@ -638,7 +638,6 @@
       $("must-change-pwd-banner").hidden = !user.must_change_password;
       $("registry-list-pane").hidden = false;
       $("case-editor-pane").hidden = true;
-      loadCases();
     },
     loadCases,
     loadStats,

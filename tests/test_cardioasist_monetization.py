@@ -491,6 +491,19 @@ def test_mailjet_reset_ops_admin_and_komodo_sso() -> None:
         assert (
             c.post("/v1/cardioasist/clinical/sso", json={"sso_token": sso_tok}).status_code == 200
         )
+        # Login superadmin (pyriel) debe mantener sesión válida en /cases, /bootstrap y /stats
+        assert (
+            c.post(
+                "/v1/cardioasist/clinical/login",
+                json={"username": "pyriel", "password": "NewPassword456!"},
+            ).status_code
+            == 200
+        )
+        assert c.get("/v1/cardioasist/cases").status_code == 200
+        boot = c.get("/v1/cardioasist/bootstrap")
+        assert boot.status_code == 200 and boot.json()["authenticated"] is True
+        st_sa = c.get("/v1/cardioasist/stats")
+        assert st_sa.status_code == 200 and st_sa.json()["advanced_locked"] is False
         assert (
             c.post("/v1/cardioasist/clinical/sso", json={"sso_token": sso_tok}).status_code == 401
         )
