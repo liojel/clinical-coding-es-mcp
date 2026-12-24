@@ -319,17 +319,21 @@ def sign_admin_session(
     master_api_key: str,
     secret: str,
     ttl_seconds: int = 43200,
+    *,
+    user_id: int | None = None,
+    username: str | None = None,
 ) -> tuple[str, int]:
-    """Firma cookie admin (role, fp, iat, exp) con HMAC-SHA256. Retorna (token, exp)."""
+    """Firma cookie admin (role, fp, iat, exp [, uid, usr]) con HMAC-SHA256."""
     now = int(time.time())
     bounded_ttl = max(300, min(86400, int(ttl_seconds)))
     exp = now + bounded_ttl
     fp = _master_key_fingerprint(master_api_key, secret)
-    payload_bytes = json.dumps(
-        {"role": "admin", "fp": fp, "iat": now, "exp": exp},
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
+    claims: dict[str, Any] = {"role": "admin", "fp": fp, "iat": now, "exp": exp}
+    if user_id is not None:
+        claims["uid"] = int(user_id)
+    if username:
+        claims["usr"] = username.strip().lower()
+    payload_bytes = json.dumps(claims, separators=(",", ":"), sort_keys=True).encode("utf-8")
     payload_b64 = _b64url_encode(payload_bytes)
     sig_hex = hmac.new(
         secret.encode("utf-8"),
@@ -371,7 +375,13 @@ def verify_admin_session(
     expected_fp = _master_key_fingerprint(expected_master_api_key, secret)
     if not hmac.compare_digest(fp, expected_fp):
         return None
-    return {"role": "admin", "iat": iat, "exp": exp}
+    return {
+        "role": "admin",
+        "iat": iat,
+        "exp": exp,
+        "user_id": data.get("uid"),
+        "username": data.get("usr"),
+    }
 
 
 CARDIOASIST_CLINICAL_COOKIE = "kmd_ca_clin_session"

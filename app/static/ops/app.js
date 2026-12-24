@@ -6,6 +6,7 @@
     pendingRevoke: null,
     lastIssuedKey: "",
     lastInviteUrl: "",
+    resetToken: "",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -73,14 +74,25 @@
     box.hidden = false;
   }
 
-  function setLoggedIn(isLoggedIn, expiresAt) {
+  function setLoggedIn(isLoggedIn, expiresAt, username) {
     $("login-view").hidden = isLoggedIn;
     $("dashboard-view").hidden = !isLoggedIn;
+    $("open-pwd-modal-btn").hidden = !(isLoggedIn && username);
     if (isLoggedIn) {
+      const who = username ? `${username} · ` : "";
       $("session-badge").textContent = expiresAt
-        ? `Sesión activa · expira ${fmtDate(expiresAt)}`
-        : "Sesión activa";
+        ? `${who}Sesión activa · expira ${fmtDate(expiresAt)}`
+        : `${who}Sesión activa`;
     }
+  }
+
+  function showOpsAuthForm(formId) {
+    $("ops-tab-user").classList.toggle("active", formId !== "login-form");
+    $("ops-tab-key").classList.toggle("active", formId === "login-form");
+    ["pwd-login-form", "login-form", "ops-forgot-form", "ops-reset-form"].forEach((id) => {
+      $(id).hidden = id !== formId;
+    });
+    showError("login-error", "");
   }
 
   async function apiJson(url, options = {}) {
@@ -715,7 +727,106 @@
     }
   }
 
+  async function handlePasswordLogin(evt) {
+    evt.preventDefault();
+    showError("login-error", "");
+    const u = $("ops-user-input").value.trim();
+    const p = $("ops-pass-input").value;
+    if (!u || !p) return;
+    $("pwd-login-btn").disabled = true;
+    try {
+      const res = await apiJson("/v1/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ username: u, password: p }),
+      });
+      $("ops-pass-input").value = "";
+      setLoggedIn(true, res.expires_at, res.username);
+      await loadAll();
+    } catch (err) {
+      $("ops-pass-input").value = "";
+      showError("login-error", err.message || "Credenciales inválidas.");
+    } finally {
+      $("pwd-login-btn").disabled = false;
+    }
+  }
+
+  async function handleOpsForgot(evt) {
+    evt.preventDefault();
+    showError("login-error", "");
+    $("ops-forgot-btn").disabled = true;
+    try {
+      const res = await apiJson("/v1/admin/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ identifier: $("ops-forgot-ident").value.trim() }),
+      });
+      showError("login-error", res.message || "Revisa tu correo.");
+    } catch (err) {
+      showError("login-error", err.message || "No se pudo solicitar el enlace.");
+    } finally {
+      $("ops-forgot-btn").disabled = false;
+    }
+  }
+
+  async function handleOpsReset(evt) {
+    evt.preventDefault();
+    showError("login-error", "");
+    $("ops-reset-btn").disabled = true;
+    try {
+      const res = await apiJson("/v1/admin/reset-password", {
+        method: "POST",
+        body: JSON.stringify({
+          token: state.resetToken,
+          new_password: $("ops-reset-pwd").value,
+        }),
+      });
+      $("ops-reset-pwd").value = "";
+      state.resetToken = "";
+      showOpsAuthForm("pwd-login-form");
+      showError("login-error", res.message || "Contraseña actualizada.");
+    } catch (err) {
+      showError("login-error", err.message || "Enlace inválido o expirado.");
+    } finally {
+      $("ops-reset-btn").disabled = false;
+    }
+  }
+
+  async function handleOpsChangePwd(evt) {
+    evt.preventDefault();
+    showError("ops-pwd-feedback", "");
+    $("ops-save-pwd-btn").disabled = true;
+    try {
+      await apiJson("/v1/admin/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          current_password: $("ops-cur-pwd").value,
+          new_password: $("ops-new-pwd").value,
+        }),
+      });
+      $("ops-cur-pwd").value = "";
+      $("ops-new-pwd").value = "";
+      $("pwd-modal").hidden = true;
+    } catch (err) {
+      showError("ops-pwd-feedback", err.message || "Error cambiando clave.");
+    } finally {
+      $("ops-save-pwd-btn").disabled = false;
+    }
+  }
+
   function bindEvents() {
+    $("ops-tab-user").addEventListener("click", () => showOpsAuthForm("pwd-login-form"));
+    $("ops-tab-key").addEventListener("click", () => showOpsAuthForm("login-form"));
+    $("ops-open-forgot").addEventListener("click", () => showOpsAuthForm("ops-forgot-form"));
+    $("ops-forgot-back").addEventListener("click", () => showOpsAuthForm("pwd-login-form"));
+    $("ops-reset-back").addEventListener("click", () => showOpsAuthForm("pwd-login-form"));
+    $("pwd-login-form").addEventListener("submit", handlePasswordLogin);
+    $("ops-forgot-form").addEventListener("submit", handleOpsForgot);
+    $("ops-reset-form").addEventListener("submit", handleOpsReset);
+    $("open-pwd-modal-btn").addEventListener("click", () => {
+      showError("ops-pwd-feedback", "");
+      $("pwd-modal").hidden = false;
+    });
+    $("close-pwd-modal-btn").addEventListener("click", () => { $("pwd-modal").hidden = true; });
+    $("ops-change-pwd-form").addEventListener("submit", handleOpsChangePwd);
     $("login-form").addEventListener("submit", handleLogin);
     $("logout-btn").addEventListener("click", handleLogout);
     $("refresh-btn").addEventListener("click", loadAll);
@@ -749,10 +860,18 @@
 
   async function init() {
     bindEvents();
+    const m = (window.location.hash || "").match(/reset=([^&]+)/);
+    if (m && m[1]) {
+      state.resetToken = decodeURIComponent(m[1]);
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      setLoggedIn(false);
+      showOpsAuthForm("ops-reset-form");
+      return;
+    }
     try {
       const ses = await apiJson("/v1/admin/bootstrap");
       if (ses.authenticated) {
-        setLoggedIn(true, ses.expires_at);
+        setLoggedIn(true, ses.expires_at, ses.username);
         await loadAll();
       } else {
         setLoggedIn(false);

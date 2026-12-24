@@ -25,7 +25,9 @@ from app.security import (
     sign_admin_session,
     verify_admin_session,
 )
+from app.services.cardioasist_billing import send_password_reset_email
 from app.services.crypto_billing import generate_api_key
+from app.services.phi_crypto import hash_clinical_password, verify_clinical_password
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "ops"
 
@@ -68,6 +70,25 @@ ALLOWED_KEY_STATUSES = frozenset({"active", "revoked", "expired", "quota_exceede
 
 class AdminSessionRequest(BaseModel):
     api_key: str = Field(..., min_length=8, max_length=256)
+
+
+class AdminPasswordLoginRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=160)
+    password: str = Field(..., min_length=8, max_length=200)
+
+
+class AdminForgotPasswordRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=160)
+
+
+class AdminResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=200)
+    new_password: str = Field(..., min_length=8, max_length=200)
+
+
+class AdminChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=8, max_length=200)
+    new_password: str = Field(..., min_length=8, max_length=200)
 
 
 class AdminCreateKeyRequest(BaseModel):
@@ -140,7 +161,12 @@ def _authenticate_admin(request: Request) -> dict[str, Any] | None:
         claims = verify_admin_session(cookie_val, secret, expected)
         if claims is not None:
             exp_iso = datetime.fromtimestamp(int(claims["exp"]), tz=UTC).isoformat()
-            return {"auth_mode": "cookie", "expires_at": exp_iso}
+            return {
+                "auth_mode": "cookie",
+                "expires_at": exp_iso,
+                "user_id": claims.get("user_id"),
+                "username": claims.get("username"),
+            }
 
     return None
 
@@ -297,8 +323,301 @@ async def get_admin_bootstrap(request: Request) -> JSONResponse:
             "authenticated": True,
             "auth_mode": ctx["auth_mode"],
             "expires_at": ctx["expires_at"],
+            "username": ctx.get("username"),
             "notice": cfg.notice,
         },
+    )
+
+
+@router.post("/v1/admin/login", include_in_schema=False)
+async def login_admin_with_password(
+    payload: AdminPasswordLoginRequest,
+    request: Request,
+) -> JSONResponse:
+    """Inicia sesión en /ops/ con usuario/correo y contraseña (solo superadmin/admin)."""
+    cfg: Settings = request.app.state.settings
+    expected = cfg.api_key.strip()
+    if not expected:
+        raise UnauthorizedError("API_KEY maestra no configurada.")
+    if not _is_allowed_origin(request, cfg):
+        raise AppError(
+            code="CSRF_ORIGIN_DENIED",
+            message="Origen no autorizado.",
+            status_code=403,
+        )
+
+    guard = request.app.state.defense_guard
+    client_ip = get_real_client_ip(request)
+    allowed, retry_after = guard.check_admin_login_allowed(client_ip)
+    if not allowed:
+        return JSONResponse(
+            status_code=429,
+            headers={**ADMIN_JSON_HEADERS, "Retry-After": str(retry_after)},
+            content={
+                "error": {
+                    "code": "ADMIN_LOGIN_LOCKED",
+                    "message": "Demasiados intentos fallidos. Acceso temporalmente bloqueado.",
+                    "details": {"retry_after_seconds": retry_after},
+                },
+                "notice": cfg.notice,
+            },
+        )
+
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El repositorio de usuarios no está disponible.",
+            status_code=503,
+        )
+
+    user = await repo.get_user_by_identifier(payload.username)
+    ok = (
+        user is not None
+        and bool(user.get("is_active"))
+        and str(user.get("audit_status") or "") != "suspended"
+        and str(user.get("role") or "") in {"superadmin", "admin"}
+        and verify_clinical_password(payload.password, user.get("password_hash"))
+    )
+    if not ok:
+        locked_now, lock_retry, escalated_ban = guard.record_admin_login_failure(client_ip)
+        asyncio.create_task(
+            repo.record_audit(
+                user_id=int(user["id"]) if user else None,
+                action="ops_login_fail",
+                meta={"locked": locked_now, "banned": escalated_ban},
+            )
+        )
+        if locked_now or escalated_ban:
+            asyncio.create_task(
+                guard.send_telegram_alert(
+                    ip=client_ip,
+                    path="/v1/admin/login",
+                    user_agent=request.headers.get("user-agent", ""),
+                    action=(
+                        f"Bloqueo login /ops/ ({lock_retry}s) + auto-ban {cfg.autoban_hours}h."
+                        if escalated_ban
+                        else f"Bloqueo temporal login /ops/ ({lock_retry}s)."
+                    ),
+                )
+            )
+        await asyncio.sleep(0.35)
+        if locked_now:
+            return JSONResponse(
+                status_code=429,
+                headers={**ADMIN_JSON_HEADERS, "Retry-After": str(lock_retry)},
+                content={
+                    "error": {
+                        "code": "ADMIN_LOGIN_LOCKED",
+                        "message": "Demasiados intentos fallidos. Acceso temporalmente bloqueado.",
+                        "details": {"retry_after_seconds": lock_retry},
+                    },
+                    "notice": cfg.notice,
+                },
+            )
+        return JSONResponse(
+            status_code=401,
+            headers=ADMIN_JSON_HEADERS,
+            content={
+                "error": {
+                    "code": "UNAUTHORIZED",
+                    "message": "Credenciales administrativas inválidas.",
+                    "details": {},
+                },
+                "notice": cfg.notice,
+            },
+        )
+
+    assert user is not None
+    guard.clear_admin_login_failures(client_ip)
+    await repo.touch_last_login(int(user["id"]))
+    asyncio.create_task(repo.record_audit(user_id=int(user["id"]), action="ops_login_ok", meta={}))
+
+    secret = resolve_admin_session_secret(cfg.admin_session_secret, expected)
+    ttl = max(300, min(86400, int(cfg.admin_session_ttl_seconds)))
+    token, exp_ts = sign_admin_session(
+        expected,
+        secret,
+        ttl_seconds=ttl,
+        user_id=int(user["id"]),
+        username=str(user["username"]),
+    )
+    exp_iso = datetime.fromtimestamp(exp_ts, tz=UTC).isoformat()
+    resp = JSONResponse(
+        status_code=200,
+        headers=ADMIN_JSON_HEADERS,
+        content={
+            "authenticated": True,
+            "auth_mode": "cookie",
+            "username": user["username"],
+            "display_name": user["display_name"],
+            "expires_at": exp_iso,
+            "ttl_seconds": ttl,
+            "notice": cfg.notice,
+        },
+    )
+    resp.set_cookie(
+        key=ADMIN_SESSION_COOKIE,
+        value=token,
+        max_age=ttl,
+        path=ADMIN_SESSION_COOKIE_PATH,
+        httponly=True,
+        secure=cfg.admin_cookie_secure,
+        samesite="strict",
+    )
+    return resp
+
+
+@router.post("/v1/admin/forgot-password", include_in_schema=False)
+async def forgot_admin_password(
+    payload: AdminForgotPasswordRequest,
+    request: Request,
+) -> JSONResponse:
+    """Envía enlace de reset por Mailjet si la cuenta es admin/superadmin activa con correo."""
+    cfg: Settings = request.app.state.settings
+    if not _is_allowed_origin(request, cfg):
+        raise AppError(code="CSRF_ORIGIN_DENIED", message="Origen no autorizado.", status_code=403)
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is not None:
+        user = await repo.get_user_by_identifier(payload.identifier)
+        if (
+            user is not None
+            and bool(user.get("is_active"))
+            and str(user.get("audit_status") or "") != "suspended"
+            and str(user.get("role") or "") in {"superadmin", "admin"}
+            and user.get("email")
+        ):
+            raw_token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+            exp = datetime.now(UTC) + timedelta(minutes=15)
+            await repo.create_password_reset_token(
+                user_id=int(user["id"]),
+                token_hash=token_hash,
+                issued_by="self",
+                expires_at=exp,
+            )
+            reset_url = f"{cfg.public_base_url.rstrip('/')}/ops/#reset={raw_token}"
+            http_client = getattr(request.app.state, "billing_http_client", None)
+            await send_password_reset_email(
+                settings=cfg,
+                to_email=str(user["email"]),
+                display_name=str(user["display_name"]),
+                reset_url=reset_url,
+                http_client=http_client,
+            )
+            asyncio.create_task(
+                repo.record_audit(
+                    user_id=int(user["id"]),
+                    action="ops_password_reset_requested",
+                    meta={},
+                )
+            )
+    return JSONResponse(
+        status_code=200,
+        headers=ADMIN_JSON_HEADERS,
+        content={
+            "requested": True,
+            "message": (
+                "Si la cuenta administrativa existe y tiene correo registrado, "
+                "enviamos un enlace válido por 15 minutos."
+            ),
+            "notice": cfg.notice,
+        },
+    )
+
+
+@router.post("/v1/admin/reset-password", include_in_schema=False)
+async def reset_admin_password(
+    payload: AdminResetPasswordRequest,
+    request: Request,
+) -> JSONResponse:
+    """Restablece la contraseña de una cuenta superadmin/admin con token de un solo uso."""
+    cfg: Settings = request.app.state.settings
+    if not _is_allowed_origin(request, cfg):
+        raise AppError(code="CSRF_ORIGIN_DENIED", message="Origen no autorizado.", status_code=403)
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El repositorio de usuarios no está disponible.",
+            status_code=503,
+        )
+    token_hash = hashlib.sha256(payload.token.strip().encode("utf-8")).hexdigest()
+    consumed = await repo.consume_password_reset_token(token_hash)
+    if consumed is None:
+        raise AppError(
+            code="RESET_TOKEN_INVALID",
+            message="El enlace de restablecimiento es inválido, expiró o ya fue usado.",
+            status_code=400,
+        )
+    user = await repo.get_user_by_id(int(consumed["user_id"]))
+    if (
+        user is None
+        or not bool(user.get("is_active"))
+        or str(user.get("audit_status") or "") == "suspended"
+        or str(user.get("role") or "") not in {"superadmin", "admin"}
+    ):
+        raise AppError(
+            code="RESET_TOKEN_INVALID",
+            message="El enlace no corresponde a una cuenta administrativa activa.",
+            status_code=400,
+        )
+    await repo.update_password(
+        int(user["id"]),
+        hash_clinical_password(payload.new_password),
+        must_change_password=False,
+    )
+    asyncio.create_task(
+        repo.record_audit(user_id=int(user["id"]), action="ops_password_reset_ok", meta={})
+    )
+    return JSONResponse(
+        status_code=200,
+        headers=ADMIN_JSON_HEADERS,
+        content={
+            "reset": True,
+            "message": "Contraseña actualizada. Ya puedes iniciar sesión.",
+            "notice": cfg.notice,
+        },
+    )
+
+
+@router.post("/v1/admin/change-password", include_in_schema=False)
+async def change_admin_password(
+    payload: AdminChangePasswordRequest,
+    request: Request,
+    ctx: dict[str, Any] = Depends(require_admin_auth),
+) -> JSONResponse:
+    """Cambia la contraseña de la cuenta admin/superadmin autenticada en /ops/."""
+    cfg: Settings = request.app.state.settings
+    uid = ctx.get("user_id")
+    if not uid:
+        raise InvalidParameterError(
+            "Inicia sesión con tu usuario y contraseña para cambiar la clave."
+        )
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        raise AppError(
+            code="REGISTRY_UNAVAILABLE",
+            message="El repositorio de usuarios no está disponible.",
+            status_code=503,
+        )
+    user = await repo.get_user_by_id(int(uid))
+    if user is None or not verify_clinical_password(
+        payload.current_password, user.get("password_hash")
+    ):
+        raise UnauthorizedError("La contraseña actual no es correcta.")
+    await repo.update_password(
+        int(uid),
+        hash_clinical_password(payload.new_password),
+        must_change_password=False,
+    )
+    asyncio.create_task(
+        repo.record_audit(user_id=int(uid), action="ops_password_change", meta={})
+    )
+    return JSONResponse(
+        status_code=200,
+        headers=ADMIN_JSON_HEADERS,
+        content={"updated": True, "notice": cfg.notice},
     )
 
 
@@ -330,6 +649,7 @@ async def get_admin_session(request: Request) -> JSONResponse:
             "authenticated": True,
             "auth_mode": ctx["auth_mode"],
             "expires_at": ctx["expires_at"],
+            "username": ctx.get("username"),
             "notice": cfg.notice,
         },
     )

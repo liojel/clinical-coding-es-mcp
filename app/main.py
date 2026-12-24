@@ -417,7 +417,15 @@ def create_app(
         # Endpoints administrativos: API_KEY maestra (header) o cookie kmd_admin_session
         if path.startswith("/v1/admin"):
             if (
-                path in {"/v1/admin/bootstrap", "/v1/admin/session", "/v1/admin/logout"}
+                path
+                in {
+                    "/v1/admin/bootstrap",
+                    "/v1/admin/session",
+                    "/v1/admin/login",
+                    "/v1/admin/forgot-password",
+                    "/v1/admin/reset-password",
+                    "/v1/admin/logout",
+                }
                 or request.method == "OPTIONS"
             ):
                 resp = await call_next(request)
@@ -682,8 +690,8 @@ def create_app(
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        if request.url.path.startswith("/v1/cardioasist"):
-            # Nunca reflejar 'input' ni 'ctx' en errores 422 clínicos (anti-fuga PHI)
+        if request.url.path.startswith(("/v1/cardioasist", "/v1/admin/")):
+            # Nunca reflejar 'input' ni 'ctx' en errores 422 clínicos/admin (anti-fuga PHI/claves)
             safe_errors = [
                 {
                     "loc": err.get("loc"),

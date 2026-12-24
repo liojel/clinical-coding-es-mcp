@@ -517,3 +517,148 @@ def test_admin_login_bruteforce_lockout_and_telegram_alert() -> None:
             headers=headers,
         )
         assert blocked_valid.status_code == 429
+
+
+def test_admin_password_login_reset_change_and_surgeon_denied() -> None:
+    import json
+
+    import httpx
+
+    from tests.test_cardioasist_v2 import FakeCardioAsistRepo
+
+    mail_calls: list[dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if "api.mailjet.com" in str(req.url):
+            mail_calls.append(json.loads(req.content.decode("utf-8")))
+            return httpx.Response(200, json={"Messages": [{"Status": "success"}]})
+        return httpx.Response(404)
+
+    settings = Settings(
+        api_key="master_ops_pw_secret_key",
+        admin_session_secret="admin_hmac_pw_secret_32_bytes_ok",
+        admin_cookie_secure=True,
+        mailjet_api_key="mj_k",
+        mailjet_secret_key="mj_s",
+        public_base_url="https://salud.komodohosting.cloud",
+    )
+    ca_repo = FakeCardioAsistRepo()
+    ca_repo.seed_user(
+        username="pyriel",
+        password="InitAdminPassword1!",
+        role="superadmin",
+        display_name="Liojel Peñalver",
+        email="liojel@example.com",
+        plan_tier="founder_courtesy",
+        audit_status="approved",
+    )
+    ca_repo.seed_user(
+        username="dra.cardio",
+        password="SurgeonPassword1!",
+        role="surgeon",
+        display_name="Dra. Cardio",
+        email="dra@example.com",
+        plan_tier="founder_courtesy",
+        audit_status="approved",
+    )
+    coding = CodingService(
+        cie10_repo=FakeCie10Repo(),
+        loinc_repo=FakeLoincRepo(),
+        who_client=build_mock_who_client(fail=False),
+        settings=settings,
+    )
+    app = create_app(
+        settings=settings,
+        coding_service=coding,
+        billing_repo=FakeAdminBillingRepo(),
+        usage_repo=FakeAdminUsageRepo(),
+        cardioasist_repo=ca_repo,
+        billing_http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    with TestClient(app, base_url="https://salud.komodohosting.cloud") as c:
+        # 1. Cirujano (no admin) NUNCA entra a /ops/
+        assert (
+            c.post(
+                "/v1/admin/login",
+                json={"username": "dra.cardio", "password": "SurgeonPassword1!"},
+            ).status_code
+            == 401
+        )
+        # 2. Forgot password ignora surgeon (no envía correo)
+        assert (
+            c.post("/v1/admin/forgot-password", json={"identifier": "dra.cardio"}).status_code
+            == 200
+        )
+        assert len(mail_calls) == 0
+
+        # 3. Superadmin pyriel entra con usuario y contraseña
+        ok = c.post(
+            "/v1/admin/login",
+            json={"username": "pyriel", "password": "InitAdminPassword1!"},
+        )
+        assert ok.status_code == 200
+        assert ok.json()["username"] == "pyriel"
+        assert c.get("/v1/admin/bootstrap").json()["username"] == "pyriel"
+        assert c.get("/v1/admin/keys").status_code == 200
+        assert c.get("/v1/admin/clinical/users").status_code == 200
+
+        # 4. Change password desde /ops/
+        assert (
+            c.post(
+                "/v1/admin/change-password",
+                json={
+                    "current_password": "InitAdminPassword1!",
+                    "new_password": "UpdatedAdminPassword2!",
+                },
+            ).status_code
+            == 200
+        )
+        c.post("/v1/admin/logout")
+        assert (
+            c.post(
+                "/v1/admin/login",
+                json={"username": "pyriel", "password": "InitAdminPassword1!"},
+            ).status_code
+            == 401
+        )
+        assert (
+            c.post(
+                "/v1/admin/login",
+                json={"username": "pyriel", "password": "UpdatedAdminPassword2!"},
+            ).status_code
+            == 200
+        )
+
+        # 5. Forgot & Reset password por Mailjet (/ops/#reset=...)
+        fg = c.post("/v1/admin/forgot-password", json={"identifier": "pyriel"})
+        assert fg.status_code == 200 and len(mail_calls) == 1
+        body = mail_calls[0]["Messages"][0]["TextPart"]
+        assert "/ops/#reset=" in body
+        tok = body.split("/ops/#reset=")[1].splitlines()[0].strip()
+        assert (
+            c.post(
+                "/v1/admin/reset-password",
+                json={"token": tok, "new_password": "ResetAdminPassword3!"},
+            ).status_code
+            == 200
+        )
+        assert (
+            c.post(
+                "/v1/admin/reset-password",
+                json={"token": tok, "new_password": "ReuseAdminPassword4!"},
+            ).status_code
+            == 400
+        )
+        assert (
+            c.post(
+                "/v1/admin/login",
+                json={"username": "pyriel", "password": "ResetAdminPassword3!"},
+            ).status_code
+            == 200
+        )
+
+        # 6. 422 en /v1/admin/login suprime 'input' (anti-fuga contraseña)
+        bad422 = c.post("/v1/admin/login", json={"username": "pyriel", "password": "123"})
+        assert bad422.status_code == 422
+        assert "123" not in bad422.text and "input" not in bad422.text

@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="referrer" content="no-referrer">
   <title>Ops · Salud API &amp; MCP</title>
-  <link rel="stylesheet" href="/ops/styles.css?v=2">
+  <link rel="stylesheet" href="/ops/styles.css?v=3">
 </head>
 <body>
   <main id="login-view" class="login-shell">
@@ -18,7 +18,19 @@
           <p class="muted">salud.komodohosting.cloud · Uso interno</p>
         </div>
       </div>
-      <form id="login-form" class="stack-sm">
+      <div class="ops-tabs" role="tablist">
+        <button id="ops-tab-user" type="button" class="ops-tab active">Usuario</button>
+        <button id="ops-tab-key" type="button" class="ops-tab">Llave maestra</button>
+      </div>
+      <form id="pwd-login-form" class="stack-sm">
+        <label for="ops-user-input">Usuario o correo</label>
+        <input id="ops-user-input" type="text" autocomplete="username" placeholder="pyriel" required>
+        <label for="ops-pass-input">Contraseña</label>
+        <input id="ops-pass-input" type="password" autocomplete="current-password" placeholder="••••••••" required>
+        <button id="pwd-login-btn" type="submit" class="btn btn-primary">Entrar</button>
+        <button id="ops-open-forgot" type="button" class="ops-link">¿Olvidaste tu contraseña?</button>
+      </form>
+      <form id="login-form" class="stack-sm" hidden>
         <label for="master-key-input">Llave maestra de administración</label>
         <input
           id="master-key-input"
@@ -30,6 +42,18 @@
           required
         >
         <button id="login-btn" type="submit" class="btn btn-primary">Entrar</button>
+      </form>
+      <form id="ops-forgot-form" class="stack-sm" hidden>
+        <label for="ops-forgot-ident">Usuario o correo</label>
+        <input id="ops-forgot-ident" type="text" placeholder="pyriel o correo" required>
+        <button id="ops-forgot-btn" type="submit" class="btn btn-primary">Enviar enlace</button>
+        <button id="ops-forgot-back" type="button" class="ops-link">Volver</button>
+      </form>
+      <form id="ops-reset-form" class="stack-sm" hidden>
+        <label for="ops-reset-pwd">Nueva contraseña (mín. 8)</label>
+        <input id="ops-reset-pwd" type="password" minlength="8" required>
+        <button id="ops-reset-btn" type="submit" class="btn btn-primary">Guardar contraseña</button>
+        <button id="ops-reset-back" type="button" class="ops-link">Volver</button>
       </form>
       <p id="login-error" class="alert alert-error" role="alert" hidden></p>
       <p class="hint">Sesión segura en cookie HttpOnly (12 h). Protección anti-fuerza bruta activa.</p>
@@ -52,6 +76,7 @@
           <button type="button" class="seg-btn" data-days="30">30d</button>
         </div>
         <button id="refresh-btn" type="button" class="btn btn-ghost">Actualizar</button>
+        <button id="open-pwd-modal-btn" type="button" class="btn btn-ghost" hidden>Clave</button>
         <button id="logout-btn" type="button" class="btn btn-danger-ghost">Salir</button>
       </div>
     </header>
@@ -361,6 +386,22 @@
     </div>
   </div>
 
-  <script src="/ops/app.js?v=2"></script>
+  <!-- Modal: cambiar contraseña admin -->
+  <div id="pwd-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pwd-modal-title" hidden>
+    <div class="modal-card">
+      <h2 id="pwd-modal-title">Cambiar contraseña</h2>
+      <form id="ops-change-pwd-form" class="stack-sm">
+        <input id="ops-cur-pwd" type="password" placeholder="Contraseña actual" required>
+        <input id="ops-new-pwd" type="password" minlength="8" placeholder="Nueva contraseña (mín. 8)" required>
+        <p id="ops-pwd-feedback" class="alert alert-error" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button id="ops-save-pwd-btn" type="submit" class="btn btn-primary">Guardar</button>
+          <button id="close-pwd-modal-btn" type="button" class="btn btn-ghost">Cerrar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/ops/app.js?v=3"></script>
 </body>
 </html>
