@@ -24,6 +24,16 @@
       "eventTitle": "Mapeo de texto clínico libre a CIE-10-ES + CIE-11",
       "eventDescription": "Cada mapeo exitoso en map_clinical_text o POST /v1/map.",
       "eventPriceUsd": 0.008
+    },
+    "search-medicamentos-cima": {
+      "eventTitle": "Búsqueda de medicamentos oficiales (AEMPS CIMA)",
+      "eventDescription": "Cada búsqueda exitosa en search_medicamentos_cima o GET /v1/medicamentos/search.",
+      "eventPriceUsd": 0.006
+    },
+    "get-ficha-tecnica-cima": {
+      "eventTitle": "Ficha Técnica oficial AEMPS CIMA por nregistro",
+      "eventDescription": "Cada consulta exitosa en get_ficha_tecnica_cima o GET /v1/medicamentos/{nregistro}/ficha.",
+      "eventPriceUsd": 0.008
     }
   }
 }

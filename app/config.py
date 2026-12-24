@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "API + MCP de Codificación Clínica en Español"
-    app_version: str = "0.2.0"
+    app_version: str = "0.3.0"
     log_level: str = "INFO"
 
     database_url: str = (

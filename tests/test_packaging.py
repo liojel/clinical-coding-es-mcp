@@ -17,6 +17,7 @@ def test_rapidapi_openapi_json_is_valid_and_complete() -> None:
     openapi_path = ROOT / "deploy" / "rapidapi" / "openapi.json"
     schema = json.loads(openapi_path.read_text(encoding="utf-8"))
 
+    assert schema["info"]["version"] == "0.3.0"
     assert schema["servers"][0]["url"] == "https://salud.komodohosting.cloud"
     assert set(schema["components"]["securitySchemes"]) == {"ApiKeyAuth", "BearerAuth"}
     for path in (
@@ -25,14 +26,20 @@ def test_rapidapi_openapi_json_is_valid_and_complete() -> None:
         "/v1/cie11/search",
         "/v1/loinc/search",
         "/v1/map",
+        "/v1/medicamentos/search",
     ):
         assert path in schema["paths"]
+    for forbidden in ("/v1/admin", "/v1/cardioasist", "/ops"):
+        assert not any(p.startswith(forbidden) for p in schema["paths"])
 
 
 def test_smithery_glama_and_apify_manifests_are_valid() -> None:
     smithery = yaml.safe_load((ROOT / "smithery.yaml").read_text(encoding="utf-8"))
     assert smithery["startCommand"]["type"] == "http"
     assert "apiKey" in smithery["startCommand"]["configSchema"]["required"]
+
+    server_meta = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
+    assert server_meta["version"] == "0.3.0"
 
     glama = json.loads((ROOT / "glama.json").read_text(encoding="utf-8"))
     assert glama["$schema"] == "https://glama.ai/mcp/schemas/server.json"
@@ -52,6 +59,8 @@ def test_smithery_glama_and_apify_manifests_are_valid() -> None:
         "search-cie11",
         "search-loinc-es",
         "map-clinical-text",
+        "search-medicamentos-cima",
+        "get-ficha-tecnica-cima",
     }
 
 

@@ -7,18 +7,21 @@ import sys
 
 from mcp.server.fastmcp import FastMCP
 
+from app.clients.aemps_cima import AempsCimaClient
 from app.clients.who_icd11 import WhoIcd11Client
 from app.config import Settings, get_settings
 from app.db import DatabaseManager
 from app.mcp_server.server import build_mcp_server
 from app.repositories.cie10_repo import Cie10Repository
+from app.repositories.cima_cache_repo import CimaCacheRepository
 from app.repositories.icd11_cache_repo import Icd11CacheRepository
 from app.repositories.loinc_repo import LoincRepository
+from app.services.cima_service import CimaService
 from app.services.coding_service import CodingService
 
 
 def build_stdio_server(settings: Settings | None = None) -> FastMCP:
-    """Construye el servidor FastMCP con inicialización perezosa de BD/WHO ICD-API."""
+    """Construye el servidor FastMCP con inicialización perezosa de BD/WHO/CIMA."""
     cfg = settings or get_settings()
     logging.basicConfig(
         stream=sys.stderr,
@@ -45,7 +48,17 @@ def build_stdio_server(settings: Settings | None = None) -> FastMCP:
         who_client=who_client,
         settings=cfg,
     )
-    return build_mcp_server(coding_service, cfg)
+    cima_cache_repo = CimaCacheRepository(db_manager.session_factory)
+    cima_client = AempsCimaClient(
+        base_url=cfg.cima_base_url,
+        timeout_seconds=cfg.cima_timeout_seconds,
+        cache_repo=cima_cache_repo,
+        ttl_search_hours=cfg.cima_cache_ttl_search_hours,
+        ttl_detail_hours=cfg.cima_cache_ttl_detail_hours,
+        ttl_ft_hours=cfg.cima_cache_ttl_ft_hours,
+    )
+    cima_service = CimaService(cima_client=cima_client, settings=cfg)
+    return build_mcp_server(coding_service, cfg, cima_service=cima_service)
 
 
 def main() -> None:

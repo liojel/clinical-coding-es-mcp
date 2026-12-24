@@ -23,6 +23,8 @@ TOOL_TO_EVENT = {
     "search_cie11": "search-cie11",
     "search_loinc_es": "search-loinc-es",
     "map_clinical_text": "map-clinical-text",
+    "search_medicamentos_cima": "search-medicamentos-cima",
+    "get_ficha_tecnica_cima": "get-ficha-tecnica-cima",
 }
 
 REST_PATH_TO_EVENT = {
@@ -31,6 +33,7 @@ REST_PATH_TO_EVENT = {
     "/v1/cie11/search": "search-cie11",
     "/v1/loinc/search": "search-loinc-es",
     "/v1/map": "map-clinical-text",
+    "/v1/medicamentos/search": "search-medicamentos-cima",
 }
 
 ChargeCallback = Callable[[str], Awaitable[None]]
@@ -95,7 +98,7 @@ def create_proxy_app(
 
     app = FastAPI(
         title="Clinical Coding ES — Apify Standby MCP Proxy",
-        version="0.2.0",
+        version="0.3.0",
     )
 
     async def _forward(

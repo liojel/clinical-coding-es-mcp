@@ -7,6 +7,7 @@ import json
 from fastapi.testclient import TestClient
 
 from app.mcp_server.server import build_mcp_server
+from app.services.cima_service import CimaService
 from app.services.coding_service import CodingService
 
 EXPECTED_TOOLS = {
@@ -15,6 +16,8 @@ EXPECTED_TOOLS = {
     "search_cie11",
     "search_loinc_es",
     "map_clinical_text",
+    "search_medicamentos_cima",
+    "get_ficha_tecnica_cima",
 }
 
 
@@ -210,3 +213,118 @@ def test_mcp_stdio_entrypoint_initialize_and_list_tools() -> None:
     assert by_id[1]["result"]["serverInfo"]["name"] == "clinical-coding-es-mcp"
     tool_names = {tool["name"] for tool in by_id[2]["result"]["tools"]}
     assert tool_names == EXPECTED_TOOLS
+
+
+async def test_mcp_cima_direct_tool_calls(
+    coding_service: CodingService,
+    cima_service: CimaService,
+) -> None:
+    mcp = build_mcp_server(coding_service, cima_service=cima_service)
+
+    _, search_out = await mcp.call_tool(
+        "search_medicamentos_cima",
+        {"query": "enalapril", "limit": 5},
+    )
+    search_payload = search_out if isinstance(search_out, dict) else json.loads(search_out)
+    assert search_payload["code_system"] == "AEMPS-CIMA"
+    assert search_payload["results"][0]["nregistro"] == "73300"
+
+    _, search_err = await mcp.call_tool("search_medicamentos_cima", {})
+    err_payload = search_err if isinstance(search_err, dict) else json.loads(search_err)
+    assert err_payload["error"]["code"] == "INVALID_PARAMETER"
+
+    _, ft_out = await mcp.call_tool(
+        "get_ficha_tecnica_cima",
+        {"nregistro": "73300", "secciones": "4.1,4.2"},
+    )
+    ft_payload = ft_out if isinstance(ft_out, dict) else json.loads(ft_out)
+    assert ft_payload["code_system"] == "AEMPS-CIMA"
+    assert ft_payload["segmentada"] is True
+    assert "<" not in ft_payload["secciones"][0]["texto"]
+    assert "sección 4.1" in ft_payload["secciones"][0]["texto"]
+    assert "Nota de seguridad AEMPS" in ft_payload["resumen_whatsapp"]
+
+    _, ft_err = await mcp.call_tool("get_ficha_tecnica_cima", {"nregistro": "999999"})
+    ft_err_payload = ft_err if isinstance(ft_err, dict) else json.loads(ft_err)
+    assert ft_err_payload["error"]["code"] == "MEDICAMENTO_NOT_FOUND"
+
+
+def test_mcp_streamable_http_cima_tool_calls(client: TestClient) -> None:
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "Host": "salud.komodohosting.cloud",
+    }
+
+    r_search = client.post(
+        "/mcp/",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "search_medicamentos_cima",
+                "arguments": {"query": "enalapril", "limit": 2},
+            },
+        },
+    )
+    assert r_search.status_code == 200
+    body_search = r_search.json()
+    assert body_search["result"]["isError"] is False
+    parsed_search = json.loads(body_search["result"]["content"][0]["text"])
+    assert parsed_search["code_system"] == "AEMPS-CIMA"
+    assert parsed_search["results"][0]["nregistro"] == "73300"
+
+    r_ft = client.post(
+        "/mcp/",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "get_ficha_tecnica_cima",
+                "arguments": {"nregistro": "73300", "secciones": "4.1,4.2"},
+            },
+        },
+    )
+    assert r_ft.status_code == 200
+    body_ft = r_ft.json()
+    assert body_ft["result"]["isError"] is False
+    parsed_ft = json.loads(body_ft["result"]["content"][0]["text"])
+    assert parsed_ft["code_system"] == "AEMPS-CIMA"
+    assert parsed_ft["segmentada"] is True
+    assert "<" not in parsed_ft["secciones"][0]["texto"]
+    assert "FT_73300.pdf" in parsed_ft["resumen_whatsapp"]
+
+
+async def test_mcp_tool_descriptions_and_schemas_tdqs_grade_a(
+    coding_service: CodingService,
+    cima_service: CimaService,
+) -> None:
+    mcp = build_mcp_server(coding_service, cima_service=cima_service)
+    tools = await mcp.list_tools()
+    by_name = {t.name: t for t in tools}
+    assert set(by_name) == EXPECTED_TOOLS
+
+    for name, tool in by_name.items():
+        assert tool.title and tool.title.strip(), f"{name}: falta title"
+        assert tool.description and len(tool.description) >= 150, f"{name}: description corta"
+        assert "\n        " not in tool.description, f"{name}: sangría cruda en description"
+        assert tool.annotations is not None, f"{name}: faltan annotations"
+        assert tool.annotations.readOnlyHint is True, f"{name}: readOnlyHint debe ser True"
+        assert tool.annotations.destructiveHint is False, f"{name}: destructiveHint debe ser False"
+        props = tool.inputSchema.get("properties", {})
+        assert props, f"{name}: sin propiedades en inputSchema"
+        for prop_name, prop_schema in props.items():
+            assert prop_schema.get("description", "").strip(), (
+                f"{name}.{prop_name}: falta description en inputSchema"
+            )
+
+    cie11_desc = by_name["search_cie11"].description or ""
+    assert "CIE-11" in cie11_desc
+    assert "WHO ICD-API" in cie11_desc
+    assert "1 y 50" in cie11_desc
+    assert "results[]" in cie11_desc
+    assert "is_leaf" in cie11_desc

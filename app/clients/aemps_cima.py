@@ -242,7 +242,7 @@ class AempsCimaClient:
             timeout=httpx.Timeout(timeout_seconds),
             headers={
                 "Accept": "application/json",
-                "User-Agent": "Komodo-ClinicalCodingES/0.2 (+https://salud.komodohosting.cloud)",
+                "User-Agent": "Komodo-ClinicalCodingES/0.3 (+https://salud.komodohosting.cloud)",
             },
         )
 

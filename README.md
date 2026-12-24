@@ -5,6 +5,7 @@ Servicio determinista y ligero de referencia clínica oficial en español para d
 - **CIE-10-ES Diagnósticos y Procedimientos** (Ministerio de Sanidad de España — eCIEmaps, 6.ª edición, Enero 2026).
 - **CIE-11 en español** (**WHO ICD-API v2**, release `2026-01`, modo remoto OAuth2 con caché persistente en PostgreSQL o modo local en nodo dedicado).
 - **LOINC 2.83 en español** con variantes regionales oficiales: España (`esES12`), Argentina (`esAR7`) y México (`esMX28`).
+- **Medicamentos AEMPS CIMA (España):** búsqueda oficial por nombre, principio activo o código ATC y extracción limpia de Fichas Técnicas segmentadas con caché persistente y respaldo *stale-while-error*.
 
 > **Importante:** Este servicio **solo entrega catálogos públicos de referencia**. No almacena expedientes clínicos ni datos personales de pacientes (PII) y no constituye consejo ni diagnóstico médico.
 
@@ -110,15 +111,17 @@ docker compose exec -T api-mcp python -m etl.load_loinc_es --file /srv/app/data/
 
 ---
 
-## Contrato MVP 1 (5 endpoints REST + 5 herramientas MCP)
+## Contrato API REST + Servidor MCP (`v0.3.0`, 7 herramientas MCP)
 
 Todas las respuestas incluyen: `code_system`, `version`, `source`, `retrieved_at` (UTC ISO-8601) y `notice`.
 
-- `GET /v1/validate?code=E11.9&system=CIE10-DX` (`CIE10-DX`, `CIE10-PCS`, `CIE11`, `LOINC`)
-- `GET /v1/cie10/search?query=neumonia&type=diagnostico&billable_only=true&limit=10`
-- `GET /v1/cie11/search?query=diabetes&limit=10`
-- `GET /v1/loinc/search?query=glucemia&region=ar&limit=10` (`es`, `ar`, `mx`)
-- `POST /v1/map` (`{"text": "diabetes mellitus tipo 2", "limit": 5}`)
+- `GET /v1/validate?code=E11.9&system=CIE10-DX` (`CIE10-DX`, `CIE10-PCS`, `CIE11`, `LOINC`) → tool MCP `validate_code`
+- `GET /v1/cie10/search?query=neumonia&type=diagnostico&billable_only=true&limit=10` → `search_cie10`
+- `GET /v1/cie11/search?query=diabetes&limit=10` → `search_cie11`
+- `GET /v1/loinc/search?query=glucemia&region=ar&limit=10` (`es`, `ar`, `mx`) → `search_loinc_es`
+- `POST /v1/map` (`{"text": "diabetes mellitus tipo 2", "limit": 5}`) → `map_clinical_text`
+- `GET /v1/medicamentos/search?query=enalapril&limit=10` (filtros: `query`, `principio_activo`, `atc`, `comercializado`, `page`, `limit`) → `search_medicamentos_cima`
+- `GET /v1/medicamentos/{nregistro}`, `GET /v1/medicamentos/{nregistro}/secciones` y `GET /v1/medicamentos/{nregistro}/ficha?secciones=4.1,4.2` → `get_ficha_tecnica_cima`
 
 ### Conexión MCP (Streamable HTTP)
 
@@ -170,3 +173,4 @@ El código fuente de este repositorio se distribuye bajo la licencia **MIT** (co
 - **CIE-11 (OMS):** Datos servidos sin alterar desde WHO ICD-API v2 (`CC BY-ND 3.0 IGO`).
 - **CIE-10-ES (Diagnósticos y Procedimientos):** Ministerio de Sanidad de España (eCIEmaps).
 - **LOINC:** © Regenstrief Institute, Inc. Variantes lingüísticas oficiales `esES12`, `esAR7` y `esMX28`.
+- **AEMPS CIMA:** Agencia Española de Medicamentos y Productos Sanitarios (API REST pública oficial de medicamentos y Fichas Técnicas).

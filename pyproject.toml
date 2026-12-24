@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clinical-coding-es-mcp"
-version = "0.2.0"
-description = "API REST y Servidor MCP de Codificación Clínica en Español (CIE-10-ES, CIE-11 OMS y LOINC ES/AR/MX)"
+version = "0.3.0"
+description = "API REST y Servidor MCP de Codificación Clínica en Español (CIE-10-ES, CIE-11 OMS, LOINC ES/AR/MX y AEMPS CIMA)"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.11"

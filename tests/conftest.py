@@ -10,10 +10,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.clients.aemps_cima import AempsCimaClient
 from app.clients.who_icd11 import WhoIcd11Client
 from app.config import Settings
 from app.main import create_app
 from app.repositories.cie10_repo import normalize_code_compact
+from app.services.cima_service import CimaService
 from app.services.coding_service import CodingService
 
 # Aislar suite pytest del respaldo .env local (si existe) para pruebas deterministas
@@ -406,8 +408,102 @@ def coding_service(test_settings: Settings) -> CodingService:
     )
 
 
+def build_mock_cima_service(settings: Settings) -> CimaService:
+    """Crea un CimaService determinista respaldado por httpx.MockTransport (sin red real)."""
+    sample_med: dict[str, Any] = {
+        "nregistro": "73300",
+        "nombre": "ENALAPRIL CINFA 10 mg COMPRIMIDOS",
+        "pactivos": "ENALAPRIL MALEATO",
+        "labtitular": "Laboratorios Cinfa S.A.",
+        "cpresc": "Medicamento Sujeto A Prescripción Médica.",
+        "comerc": True,
+        "receta": True,
+        "generico": True,
+        "conduc": False,
+        "triangulo": False,
+        "huerfano": False,
+        "biosimilar": False,
+        "psum": False,
+        "notas": True,
+        "ema": False,
+        "dosis": "10 mg enalapril maleato",
+        "vtm": {"id": 15222008, "nombre": "enalapril"},
+        "formaFarmaceutica": {"id": 40, "nombre": "COMPRIMIDO"},
+        "viasAdministracion": [{"id": 48, "nombre": "VÍA ORAL"}],
+        "atcs": [
+            {"codigo": "C09A", "nombre": "INHIBIDORES DE LA ECA, MONOFARMACOS", "nivel": 3},
+            {"codigo": "C09AA02", "nombre": "Enalapril", "nivel": 5},
+        ],
+        "principiosActivos": [
+            {
+                "id": 2142,
+                "codigo": "2142MA",
+                "nombre": "ENALAPRIL MALEATO",
+                "cantidad": "10",
+                "unidad": "mg",
+            }
+        ],
+        "docs": [
+            {
+                "tipo": 1,
+                "url": "https://cima.aemps.es/cima/pdfs/ft/73300/FT_73300.pdf",
+                "urlHtml": "https://cima.aemps.es/cima/dochtml/ft/73300/FT_73300.html",
+                "secc": True,
+                "fecha": 1794614369000,
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/medicamentos"):
+            return httpx.Response(
+                200,
+                json={"totalFilas": 1, "pagina": 1, "resultados": [sample_med]},
+            )
+        if path.endswith("/medicamento"):
+            if request.url.params.get("nregistro") == "73300":
+                return httpx.Response(200, json=sample_med)
+            return httpx.Response(404)
+        if path.endswith("/docSegmentado/contenido/1"):
+            sec = request.url.params.get("seccion", "4.1")
+            return httpx.Response(
+                200,
+                json={
+                    "seccion": sec,
+                    "titulo": f"Sección clínica {sec}",
+                    "contenido": f"<p>Contenido oficial limpio de secci&#243;n {sec}.</p>",
+                },
+            )
+        return httpx.Response(404)
+
+    http_client = httpx.AsyncClient(
+        base_url="https://cima.aemps.es/cima/rest",
+        transport=httpx.MockTransport(handler),
+    )
+    cima_client = AempsCimaClient(
+        base_url="https://cima.aemps.es/cima/rest",
+        cache_repo=None,
+        http_client=http_client,
+    )
+    return CimaService(cima_client=cima_client, settings=settings)
+
+
 @pytest.fixture
-def client(test_settings: Settings, coding_service: CodingService):
-    app = create_app(settings=test_settings, coding_service=coding_service)
+def cima_service(test_settings: Settings) -> CimaService:
+    return build_mock_cima_service(test_settings)
+
+
+@pytest.fixture
+def client(
+    test_settings: Settings,
+    coding_service: CodingService,
+    cima_service: CimaService,
+):
+    app = create_app(
+        settings=test_settings,
+        coding_service=coding_service,
+        cima_service=cima_service,
+    )
     with TestClient(app) as test_client:
         yield test_client

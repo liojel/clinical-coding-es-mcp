@@ -196,7 +196,7 @@ def create_app(
         clinical_login_ban_threshold_24h=cfg.cardioasist_clinical_login_ban_threshold_24h,
     )
 
-    mcp_server = build_mcp_server(coding_service, cfg)
+    mcp_server = build_mcp_server(coding_service, cfg, cima_service=cima_service)
     mcp_app = mcp_server.streamable_http_app()
 
     @asynccontextmanager
@@ -217,8 +217,9 @@ def create_app(
         version=cfg.app_version,
         description=(
             "API REST determinista y Servidor MCP (Streamable HTTP) de Codificación Clínica "
-            "en Español: CIE-10-ES 6ª ed. (Diagnósticos y Procedimientos), CIE-11 OMS (2026-01) "
-            "y LOINC 2.83 (ES/AR/MX). Solo datos oficiales de referencia; no almacena datos "
+            "en Español: CIE-10-ES 6ª ed. (Diagnósticos y Procedimientos), CIE-11 OMS (2026-01), "
+            "LOINC 2.83 (ES/AR/MX) y Medicamentos AEMPS CIMA (Fichas Técnicas oficiales). "
+            "Solo datos oficiales de referencia; no almacena datos "
             "de pacientes ni constituye consejo médico."
         ),
         servers=[

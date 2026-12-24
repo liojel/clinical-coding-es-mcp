@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "cloud.komodohosting.salud/clinical-coding-es-mcp",
-  "title": "Codificación Clínica en Español MCP (CIE-10-ES, CIE-11, LOINC)",
-  "description": "CIE-10-ES 2026, CIE-11 OMS y LOINC 2.83 (ES/AR/MX) en español. Sin PII; API Key o x402.",
-  "version": "0.2.0",
+  "title": "Codificación Clínica en Español MCP (CIE-10-ES, CIE-11, LOINC, AEMPS CIMA)",
+  "description": "CIE-10-ES 2026, CIE-11 OMS, LOINC 2.83 (ES/AR/MX) y AEMPS CIMA en español. 7 tools, sin PII.",
+  "version": "0.3.0",
   "repository": {
     "url": "https://github.com/liojel/clinical-coding-es-mcp",
     "source": "github"

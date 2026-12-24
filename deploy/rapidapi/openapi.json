@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "API + MCP de Codificación Clínica en Español",
-    "description": "API REST determinista y Servidor MCP (Streamable HTTP) de Codificación Clínica en Español: CIE-10-ES 6ª ed. (Diagnósticos y Procedimientos), CIE-11 OMS (2026-01) y LOINC 2.83 (ES/AR/MX). Solo datos oficiales de referencia; no almacena datos de pacientes ni constituye consejo médico.",
-    "version": "0.2.0"
+    "description": "API REST determinista y Servidor MCP (Streamable HTTP) de Codificación Clínica en Español: CIE-10-ES 6ª ed. (Diagnósticos y Procedimientos), CIE-11 OMS (2026-01), LOINC 2.83 (ES/AR/MX) y Medicamentos AEMPS CIMA (Fichas Técnicas oficiales). Solo datos oficiales de referencia; no almacena datos de pacientes ni constituye consejo médico.",
+    "version": "0.3.0"
   },
   "servers": [
     {
@@ -56,6 +56,664 @@
             }
           }
         }
+      }
+    },
+    "/v1/medicamentos/search": {
+      "get": {
+        "tags": [
+          "Medicamentos AEMPS CIMA"
+        ],
+        "summary": "Busca medicamentos oficiales en AEMPS CIMA",
+        "description": "Consulta la API pública oficial de la AEMPS (CIMA) por nombre comercial, principio activo o código ATC con caché local en PostgreSQL y stale-while-error.",
+        "operationId": "search_medicamentos_v1_medicamentos_search_get",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Nombre comercial o término del medicamento (p. ej. enalapril).",
+              "title": "Query"
+            },
+            "description": "Nombre comercial o término del medicamento (p. ej. enalapril)."
+          },
+          {
+            "name": "principio_activo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Principio activo (p. ej. atorvastatina).",
+              "title": "Principio Activo"
+            },
+            "description": "Principio activo (p. ej. atorvastatina)."
+          },
+          {
+            "name": "atc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Código ATC (p. ej. C09AA, C07, B01A).",
+              "title": "Atc"
+            },
+            "description": "Código ATC (p. ej. C09AA, C07, B01A)."
+          },
+          {
+            "name": "comercializado",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Filtrar solo medicamentos comercializados.",
+              "default": true,
+              "title": "Comercializado"
+            },
+            "description": "Filtrar solo medicamentos comercializados."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 25,
+              "minimum": 1,
+              "description": "Máximo de resultados (1-25).",
+              "default": 10,
+              "title": "Limit"
+            },
+            "description": "Máximo de resultados (1-25)."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Página de resultados de CIMA.",
+              "default": 1,
+              "title": "Page"
+            },
+            "description": "Página de resultados de CIMA."
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-RapidAPI-Proxy-Secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CimaSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetro o sistema de codificación inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales ausentes o inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de peticiones excedido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o WHO ICD-API no disponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/medicamentos/{nregistro}": {
+      "get": {
+        "tags": [
+          "Medicamentos AEMPS CIMA"
+        ],
+        "summary": "Obtiene el detalle completo de un medicamento por nregistro",
+        "description": "Devuelve ATC, principios activos, excipientes, presentaciones (CN), alertas sanitarias (psum, notas, triángulo) e índice de secciones FT.",
+        "operationId": "get_medicamento_detail_v1_medicamentos__nregistro__get",
+        "parameters": [
+          {
+            "name": "nregistro",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Nregistro"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-RapidAPI-Proxy-Secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CimaMedicamentoDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetro o sistema de codificación inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales ausentes o inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de peticiones excedido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o WHO ICD-API no disponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/medicamentos/{nregistro}/secciones": {
+      "get": {
+        "tags": [
+          "Medicamentos AEMPS CIMA"
+        ],
+        "summary": "Obtiene el índice de secciones de la Ficha Técnica",
+        "description": "Lista ligera de secciones disponibles para carga bajo demanda.",
+        "operationId": "get_medicamento_secciones_v1_medicamentos__nregistro__secciones_get",
+        "parameters": [
+          {
+            "name": "nregistro",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Nregistro"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-RapidAPI-Proxy-Secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CimaSeccionesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetro o sistema de codificación inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales ausentes o inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de peticiones excedido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o WHO ICD-API no disponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/medicamentos/{nregistro}/ficha": {
+      "get": {
+        "tags": [
+          "Medicamentos AEMPS CIMA"
+        ],
+        "summary": "Obtiene la Ficha Técnica segmentada en texto limpio",
+        "description": "Extrae las secciones solicitadas (por defecto 4.1,4.2,4.3,4.4,4.5,4.6,4.8) saneadas a texto plano y genera un resumen listo para compartir. Si la ficha no es segmentada (p. ej. EMA), devuelve enlaces oficiales PDF/HTML.",
+        "operationId": "get_medicamento_ficha_v1_medicamentos__nregistro__ficha_get",
+        "parameters": [
+          {
+            "name": "nregistro",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Nregistro"
+            }
+          },
+          {
+            "name": "secciones",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Lista CSV opcional de secciones (p. ej. 4.1,4.2,4.3,4.4).",
+              "title": "Secciones"
+            },
+            "description": "Lista CSV opcional de secciones (p. ej. 4.1,4.2,4.3,4.4)."
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-RapidAPI-Proxy-Secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CimaFichaTecnicaResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Parámetro o sistema de codificación inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales ausentes o inválidas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Límite de peticiones excedido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o WHO ICD-API no disponible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ]
       }
     },
     "/v1/validate": {
@@ -1234,6 +1892,1237 @@
         "title": "Cie11SearchResponse",
         "description": "Respuesta de search_cie11."
       },
+      "CimaAtcItem": {
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "title": "Codigo"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "nivel": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nivel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "codigo",
+          "nombre"
+        ],
+        "title": "CimaAtcItem"
+      },
+      "CimaDocumentLink": {
+        "properties": {
+          "tipo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tipo"
+          },
+          "tipo_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tipo Label"
+          },
+          "url_pdf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url Pdf"
+          },
+          "url_html": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url Html"
+          },
+          "segmentado": {
+            "type": "boolean",
+            "title": "Segmentado",
+            "default": false
+          },
+          "fecha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha"
+          }
+        },
+        "type": "object",
+        "title": "CimaDocumentLink"
+      },
+      "CimaFichaTecnicaResponse": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System",
+            "description": "Identificador del sistema de codificación."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Versión o edición oficial del catálogo."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Fuente oficial y atribución."
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At",
+            "description": "Fecha/hora UTC ISO-8601."
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "description": "Aviso legal de referencia clínica.",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          },
+          "nregistro": {
+            "type": "string",
+            "title": "Nregistro"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "dosis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dosis"
+          },
+          "principios_activos": {
+            "items": {
+              "$ref": "#/components/schemas/CimaPrincipioActivo"
+            },
+            "type": "array",
+            "title": "Principios Activos"
+          },
+          "atcs": {
+            "items": {
+              "$ref": "#/components/schemas/CimaAtcItem"
+            },
+            "type": "array",
+            "title": "Atcs"
+          },
+          "alertas": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Alertas"
+          },
+          "segmentada": {
+            "type": "boolean",
+            "title": "Segmentada",
+            "default": false
+          },
+          "ft_pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Pdf Url"
+          },
+          "ft_html_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Html Url"
+          },
+          "ft_fecha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Fecha"
+          },
+          "secciones_solicitadas": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Secciones Solicitadas"
+          },
+          "secciones": {
+            "items": {
+              "$ref": "#/components/schemas/CimaSeccionContenido"
+            },
+            "type": "array",
+            "title": "Secciones"
+          },
+          "resumen_whatsapp": {
+            "type": "string",
+            "title": "Resumen Whatsapp",
+            "default": ""
+          },
+          "cache_hit": {
+            "type": "boolean",
+            "title": "Cache Hit",
+            "default": false
+          },
+          "cache_stale": {
+            "type": "boolean",
+            "title": "Cache Stale",
+            "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "version",
+          "source",
+          "nregistro",
+          "nombre"
+        ],
+        "title": "CimaFichaTecnicaResponse",
+        "description": "Ficha Técnica segmentada en texto limpio y resumen listo para compartir."
+      },
+      "CimaMedicamentoDetailResponse": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System",
+            "description": "Identificador del sistema de codificación."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Versión o edición oficial del catálogo."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Fuente oficial y atribución."
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At",
+            "description": "Fecha/hora UTC ISO-8601."
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "description": "Aviso legal de referencia clínica.",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          },
+          "nregistro": {
+            "type": "string",
+            "title": "Nregistro"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "dosis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dosis"
+          },
+          "pactivos_texto": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pactivos Texto"
+          },
+          "lab_titular": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lab Titular"
+          },
+          "lab_comercializador": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lab Comercializador"
+          },
+          "vtm_nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vtm Nombre"
+          },
+          "forma_farmaceutica": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forma Farmaceutica"
+          },
+          "vias_administracion": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Vias Administracion"
+          },
+          "cpresc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpresc"
+          },
+          "comerc": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comerc"
+          },
+          "receta": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receta"
+          },
+          "generico": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generico"
+          },
+          "conduc": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conduc"
+          },
+          "triangulo": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triangulo"
+          },
+          "huerfano": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Huerfano"
+          },
+          "biosimilar": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Biosimilar"
+          },
+          "psum": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Psum"
+          },
+          "notas": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notas"
+          },
+          "ema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ema"
+          },
+          "atcs": {
+            "items": {
+              "$ref": "#/components/schemas/CimaAtcItem"
+            },
+            "type": "array",
+            "title": "Atcs"
+          },
+          "principios_activos": {
+            "items": {
+              "$ref": "#/components/schemas/CimaPrincipioActivo"
+            },
+            "type": "array",
+            "title": "Principios Activos"
+          },
+          "excipientes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excipientes"
+          },
+          "presentaciones": {
+            "items": {
+              "$ref": "#/components/schemas/CimaPresentacion"
+            },
+            "type": "array",
+            "title": "Presentaciones"
+          },
+          "documentos": {
+            "items": {
+              "$ref": "#/components/schemas/CimaDocumentLink"
+            },
+            "type": "array",
+            "title": "Documentos"
+          },
+          "ft_segmentada": {
+            "type": "boolean",
+            "title": "Ft Segmentada",
+            "default": false
+          },
+          "ft_pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Pdf Url"
+          },
+          "ft_html_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Html Url"
+          },
+          "secciones_ft": {
+            "items": {
+              "$ref": "#/components/schemas/CimaSeccionIndex"
+            },
+            "type": "array",
+            "title": "Secciones Ft"
+          },
+          "cache_hit": {
+            "type": "boolean",
+            "title": "Cache Hit",
+            "default": false
+          },
+          "cache_stale": {
+            "type": "boolean",
+            "title": "Cache Stale",
+            "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "version",
+          "source",
+          "nregistro",
+          "nombre"
+        ],
+        "title": "CimaMedicamentoDetailResponse",
+        "description": "Detalle estructurado de un medicamento por nregistro."
+      },
+      "CimaMedicamentoSummary": {
+        "properties": {
+          "nregistro": {
+            "type": "string",
+            "title": "Nregistro"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "dosis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dosis"
+          },
+          "lab_titular": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lab Titular"
+          },
+          "vtm_nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vtm Nombre"
+          },
+          "forma_farmaceutica": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forma Farmaceutica"
+          },
+          "vias_administracion": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Vias Administracion"
+          },
+          "cpresc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpresc"
+          },
+          "comerc": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comerc"
+          },
+          "receta": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receta"
+          },
+          "generico": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generico"
+          },
+          "conduc": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conduc"
+          },
+          "triangulo": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triangulo"
+          },
+          "huerfano": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Huerfano"
+          },
+          "biosimilar": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Biosimilar"
+          },
+          "psum": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Psum"
+          },
+          "notas": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notas"
+          },
+          "ema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ema"
+          },
+          "ft_segmentada": {
+            "type": "boolean",
+            "title": "Ft Segmentada",
+            "default": false
+          },
+          "ft_pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Pdf Url"
+          },
+          "ft_html_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Html Url"
+          },
+          "ft_fecha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Fecha"
+          },
+          "prospecto_pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prospecto Pdf Url"
+          },
+          "prospecto_html_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prospecto Html Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nregistro",
+          "nombre"
+        ],
+        "title": "CimaMedicamentoSummary"
+      },
+      "CimaPresentacion": {
+        "properties": {
+          "cn": {
+            "type": "string",
+            "title": "Cn"
+          },
+          "nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nombre"
+          },
+          "comerc": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comerc"
+          },
+          "psum": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Psum"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cn"
+        ],
+        "title": "CimaPresentacion"
+      },
+      "CimaPrincipioActivo": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "codigo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codigo"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "cantidad": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cantidad"
+          },
+          "unidad": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unidad"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nombre"
+        ],
+        "title": "CimaPrincipioActivo"
+      },
+      "CimaSearchResponse": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System",
+            "description": "Identificador del sistema de codificación."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Versión o edición oficial del catálogo."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Fuente oficial y atribución."
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At",
+            "description": "Fecha/hora UTC ISO-8601."
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "description": "Aviso legal de referencia clínica.",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          },
+          "principio_activo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principio Activo"
+          },
+          "atc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atc"
+          },
+          "comercializado": {
+            "type": "boolean",
+            "title": "Comercializado",
+            "default": true
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page",
+            "default": 1
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 10
+          },
+          "total_filas": {
+            "type": "integer",
+            "title": "Total Filas",
+            "default": 0
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/CimaMedicamentoSummary"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "cache_hit": {
+            "type": "boolean",
+            "title": "Cache Hit",
+            "default": false
+          },
+          "cache_stale": {
+            "type": "boolean",
+            "title": "Cache Stale",
+            "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "version",
+          "source"
+        ],
+        "title": "CimaSearchResponse",
+        "description": "Respuesta de búsqueda de medicamentos en AEMPS CIMA."
+      },
+      "CimaSeccionContenido": {
+        "properties": {
+          "seccion": {
+            "type": "string",
+            "title": "Seccion"
+          },
+          "titulo": {
+            "type": "string",
+            "title": "Titulo"
+          },
+          "texto": {
+            "type": "string",
+            "title": "Texto"
+          },
+          "subsecciones": {
+            "items": {
+              "$ref": "#/components/schemas/CimaSubseccionContenido"
+            },
+            "type": "array",
+            "title": "Subsecciones"
+          },
+          "disponible": {
+            "type": "boolean",
+            "title": "Disponible",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "seccion",
+          "titulo",
+          "texto"
+        ],
+        "title": "CimaSeccionContenido"
+      },
+      "CimaSeccionIndex": {
+        "properties": {
+          "seccion": {
+            "type": "string",
+            "title": "Seccion"
+          },
+          "titulo": {
+            "type": "string",
+            "title": "Titulo"
+          },
+          "orden": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orden"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seccion",
+          "titulo"
+        ],
+        "title": "CimaSeccionIndex"
+      },
+      "CimaSeccionesResponse": {
+        "properties": {
+          "code_system": {
+            "type": "string",
+            "title": "Code System",
+            "description": "Identificador del sistema de codificación."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Versión o edición oficial del catálogo."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Fuente oficial y atribución."
+          },
+          "retrieved_at": {
+            "type": "string",
+            "title": "Retrieved At",
+            "description": "Fecha/hora UTC ISO-8601."
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice",
+            "description": "Aviso legal de referencia clínica.",
+            "default": "Datos oficiales de referencia para codificación clínica. No constituyen diagnóstico ni consejo médico."
+          },
+          "nregistro": {
+            "type": "string",
+            "title": "Nregistro"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "segmentada": {
+            "type": "boolean",
+            "title": "Segmentada",
+            "default": false
+          },
+          "ft_pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Pdf Url"
+          },
+          "ft_html_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ft Html Url"
+          },
+          "secciones": {
+            "items": {
+              "$ref": "#/components/schemas/CimaSeccionIndex"
+            },
+            "type": "array",
+            "title": "Secciones"
+          },
+          "cache_hit": {
+            "type": "boolean",
+            "title": "Cache Hit",
+            "default": false
+          },
+          "cache_stale": {
+            "type": "boolean",
+            "title": "Cache Stale",
+            "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_system",
+          "version",
+          "source",
+          "nregistro",
+          "nombre"
+        ],
+        "title": "CimaSeccionesResponse",
+        "description": "Índice de secciones disponibles de la Ficha Técnica."
+      },
+      "CimaSubseccionContenido": {
+        "properties": {
+          "seccion": {
+            "type": "string",
+            "title": "Seccion"
+          },
+          "titulo": {
+            "type": "string",
+            "title": "Titulo"
+          },
+          "texto": {
+            "type": "string",
+            "title": "Texto"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seccion",
+          "titulo",
+          "texto"
+        ],
+        "title": "CimaSubseccionContenido"
+      },
       "ClinicalMappingCandidate": {
         "properties": {
           "code_system": {
@@ -1820,6 +3709,10 @@
     {
       "name": "Codificación Clínica",
       "description": "Validación, búsqueda híbrida y mapeo determinista de códigos oficiales."
+    },
+    {
+      "name": "Medicamentos AEMPS CIMA",
+      "description": "Búsqueda oficial de medicamentos y Fichas Técnicas segmentadas (AEMPS CIMA) con caché persistente y stale-while-error."
     },
     {
       "name": "Servicio",
