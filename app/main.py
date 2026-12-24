@@ -416,7 +416,10 @@ def create_app(
 
         # Endpoints administrativos: API_KEY maestra (header) o cookie kmd_admin_session
         if path.startswith("/v1/admin"):
-            if path in {"/v1/admin/session", "/v1/admin/logout"} or request.method == "OPTIONS":
+            if (
+                path in {"/v1/admin/bootstrap", "/v1/admin/session", "/v1/admin/logout"}
+                or request.method == "OPTIONS"
+            ):
                 resp = await call_next(request)
                 resp.headers.setdefault("Cache-Control", "no-store")
                 resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow, noarchive")

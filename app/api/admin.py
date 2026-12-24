@@ -50,7 +50,7 @@ OPS_SECURITY_HEADERS: dict[str, str] = {
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
     "X-Robots-Tag": "noindex, nofollow, noarchive",
-    "Cache-Control": "no-cache",
+    "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0",
 }
 
 ADMIN_JSON_HEADERS: dict[str, str] = {
@@ -274,6 +274,32 @@ async def create_admin_session(
         samesite="strict",
     )
     return resp
+
+
+@router.get("/v1/admin/bootstrap", include_in_schema=False)
+async def get_admin_bootstrap(request: Request) -> JSONResponse:
+    """Devuelve estado de sesión admin con HTTP 200 (evita ruido 401 al abrir /ops/)."""
+    cfg: Settings = request.app.state.settings
+    ctx = _authenticate_admin(request)
+    if ctx is None:
+        resp = JSONResponse(
+            status_code=200,
+            headers=ADMIN_JSON_HEADERS,
+            content={"authenticated": False, "notice": cfg.notice},
+        )
+        if request.cookies.get(ADMIN_SESSION_COOKIE):
+            _clear_admin_cookie(resp, cfg)
+        return resp
+    return JSONResponse(
+        status_code=200,
+        headers=ADMIN_JSON_HEADERS,
+        content={
+            "authenticated": True,
+            "auth_mode": ctx["auth_mode"],
+            "expires_at": ctx["expires_at"],
+            "notice": cfg.notice,
+        },
+    )
 
 
 @router.get("/v1/admin/session", include_in_schema=False)

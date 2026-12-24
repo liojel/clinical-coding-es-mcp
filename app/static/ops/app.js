@@ -750,9 +750,13 @@
   async function init() {
     bindEvents();
     try {
-      const ses = await apiJson("/v1/admin/session");
-      setLoggedIn(true, ses.expires_at);
-      await loadAll();
+      const ses = await apiJson("/v1/admin/bootstrap");
+      if (ses.authenticated) {
+        setLoggedIn(true, ses.expires_at);
+        await loadAll();
+      } else {
+        setLoggedIn(false);
+      }
     } catch (_err) {
       setLoggedIn(false);
     }

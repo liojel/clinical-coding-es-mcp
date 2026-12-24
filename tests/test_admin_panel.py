@@ -383,7 +383,10 @@ def test_admin_session_isolation_csrf_and_key_rotation() -> None:
     colleague_key, _ = repo.seed_key(label="Dra. Test", quota=3000)
 
     with TestClient(app, base_url="https://salud.komodohosting.cloud") as c:
-        # Sin auth -> 401 en todos los endpoints admin
+        # Sin auth -> bootstrap 200 (authenticated=False) y 401 en el resto
+        boot0 = c.get("/v1/admin/bootstrap")
+        assert boot0.status_code == 200
+        assert boot0.json()["authenticated"] is False
         for ep in (
             "/v1/admin/session",
             "/v1/admin/usage/summary",
@@ -413,6 +416,9 @@ def test_admin_session_isolation_csrf_and_key_rotation() -> None:
         assert f"path={ADMIN_SESSION_COOKIE_PATH}" in set_cookie
         assert "max-age=43200" in set_cookie
         assert c.get("/v1/admin/session").status_code == 200
+        boot1 = c.get("/v1/admin/bootstrap")
+        assert boot1.status_code == 200
+        assert boot1.json()["authenticated"] is True
 
         # Anti-CSRF: Origin externo rechazado con 403 en mutación con cookie
         csrf_bad = c.post(
