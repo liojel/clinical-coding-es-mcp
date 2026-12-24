@@ -79,7 +79,7 @@ CORE_VARIABLE_DICTIONARY: list[dict[str, str]] = [
     },
     {
         "variable": "branch",
-        "etiqueta": "Rama quirúrgica",
+        "etiqueta": "Rama cardiovascular",
         "pestana": "2_preoperatorio",
         "tipo": "categorica",
         "unidad": "-",
@@ -87,8 +87,35 @@ CORE_VARIABLE_DICTIONARY: list[dict[str, str]] = [
         "origen": "core",
     },
     {
+        "variable": "management_type",
+        "etiqueta": "Tipo de manejo (prefijo CV- quirúrgico / CM- médico)",
+        "pestana": "2_preoperatorio",
+        "tipo": "categorica",
+        "unidad": "-",
+        "codificacion_valores": "quirurgico|medico",
+        "origen": "core",
+    },
+    {
+        "variable": "evaluation_date",
+        "etiqueta": "Fecha de evaluación (caso médico)",
+        "pestana": "2_preoperatorio",
+        "tipo": "fecha",
+        "unidad": "ISO",
+        "codificacion_valores": "YYYY-MM-DD",
+        "origen": "core",
+    },
+    {
+        "variable": "management_plan",
+        "etiqueta": "Plan de manejo (caso médico)",
+        "pestana": "2_preoperatorio",
+        "tipo": "categorica",
+        "unidad": "-",
+        "codificacion_valores": "tratamiento_medico|vigilancia|derivacion|pendiente_decision",
+        "origen": "core",
+    },
+    {
         "variable": "priority",
-        "etiqueta": "Prioridad quirúrgica",
+        "etiqueta": "Prioridad clínica",
         "pestana": "2_preoperatorio",
         "tipo": "categorica",
         "unidad": "-",
@@ -551,6 +578,11 @@ FOLLOWUP_COLUMNS = [
     "graft_patency",
     "readmission",
     "reintervention",
+    "management_type",
+    "fu_lvef_pct",
+    "fu_clinical_status",
+    "fu_therapy_adherence",
+    "fu_therapy_change",
 ]
 
 DICT_COLUMNS = [
@@ -706,6 +738,11 @@ def prepare_anonymized_dataset(
                 _fmt_scalar(fu.get("graft_patency")),
                 _fmt_bool(fu.get("readmission")),
                 _fmt_bool(fu.get("reintervention")),
+                _fmt_scalar(fu.get("management_type")),
+                _fmt_scalar(fu.get("fu_lvef_pct")),
+                _fmt_scalar(fu.get("fu_clinical_status")),
+                _fmt_scalar(fu.get("fu_therapy_adherence")),
+                _fmt_scalar(fu.get("fu_therapy_change")),
             ]
         )
 

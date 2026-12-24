@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.api.cardioasist import _is_expired_iso, _session_public_info
 from app.config import Settings
@@ -181,12 +181,21 @@ class CaseCreateRequest(BaseModel):
     fontaine_stage: Literal["I", "IIa", "IIb", "III", "IV"] | None = None
     preop_abi: float | None = Field(default=None, ge=0, le=2.5)
 
-    # Pestaña 3 — Intra-operatorio
-    surgery_date: date
-    primary_proc_code: str = Field(..., min_length=1, max_length=32)
-    primary_proc_label: str = Field(..., min_length=1, max_length=260)
+    # Tipo de manejo: quirúrgico (CV-) o médico / no quirúrgico (CM-)
+    management_type: Literal["quirurgico", "medico"] = "quirurgico"
+    evaluation_date: date | None = None
+    management_plan: (
+        Literal["tratamiento_medico", "vigilancia", "derivacion", "pendiente_decision"] | None
+    ) = None
+
+    # Pestaña 3 — Intra-operatorio (solo manejo quirúrgico)
+    surgery_date: date | None = None
+    primary_proc_code: str | None = Field(default=None, min_length=1, max_length=32)
+    primary_proc_label: str | None = Field(default=None, min_length=1, max_length=260)
     associated_procs: list[CodeItem] = Field(default_factory=list, max_length=20)
-    approach: Literal["esternotomia", "minitoracotomia", "abierto", "endovascular", "hibrido"]
+    approach: (
+        Literal["esternotomia", "minitoracotomia", "abierto", "endovascular", "hibrido"] | None
+    ) = None
     surgery_duration_min: int | None = Field(default=None, ge=1, le=2400)
     cpb_time_min: int | None = Field(default=None, ge=0, le=1200)
     cross_clamp_time_min: int | None = Field(default=None, ge=0, le=900)
@@ -211,6 +220,26 @@ class CaseCreateRequest(BaseModel):
     mortality_30d: bool | None = None
     evolution_notes: str | None = Field(default=None, max_length=10000)
     extra_protocol_data: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _check_management_fields(self) -> CaseCreateRequest:
+        if self.management_type == "quirurgico":
+            missing = [
+                name
+                for name in ("surgery_date", "primary_proc_code", "primary_proc_label", "approach")
+                if getattr(self, name) in (None, "")
+            ]
+            if missing:
+                raise ValueError("Un caso quirúrgico requiere: " + ", ".join(missing) + ".")
+        else:
+            if self.evaluation_date is None:
+                raise ValueError("Un caso médico requiere la fecha de evaluación.")
+            # Un caso médico no lleva datos intra/post-operatorios quirúrgicos
+            self.surgery_date = None
+            self.primary_proc_code = None
+            self.primary_proc_label = None
+            self.approach = None
+        return self
 
 
 class CaseUpdateRequest(BaseModel):
@@ -260,6 +289,11 @@ class CaseUpdateRequest(BaseModel):
     rutherford_grade: int | None = Field(default=None, ge=0, le=6)
     fontaine_stage: Literal["I", "IIa", "IIb", "III", "IV"] | None = None
     preop_abi: float | None = Field(default=None, ge=0, le=2.5)
+    management_type: Literal["quirurgico", "medico"] | None = None
+    evaluation_date: date | None = None
+    management_plan: (
+        Literal["tratamiento_medico", "vigilancia", "derivacion", "pendiente_decision"] | None
+    ) = None
     surgery_date: date | None = None
     primary_proc_code: str | None = Field(default=None, min_length=1, max_length=32)
     primary_proc_label: str | None = Field(default=None, min_length=1, max_length=260)
@@ -292,7 +326,7 @@ class CaseUpdateRequest(BaseModel):
 
 
 class FollowupUpsertRequest(BaseModel):
-    milestone: Literal["30d", "6m", "1a", "otro"]
+    milestone: Literal["30d", "1m", "3m", "6m", "1a", "otro"]
     followup_date: date
     vital_status: Literal["vivo", "fallecido", "perdido"]
     nyha_class: int | None = Field(default=None, ge=1, le=4)
@@ -302,6 +336,38 @@ class FollowupUpsertRequest(BaseModel):
     reintervention: bool = False
     notes: str | None = Field(default=None, max_length=5000)
     extra_data: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_medical_extra_data(self) -> FollowupUpsertRequest:
+        ed = dict(self.extra_data or {})
+        allowed_status = {"estable", "mejoria", "progresion", "indicacion_quirurgica"}
+        allowed_adh = {"buena", "parcial", "mala", "no_aplica"}
+        allowed_chg = {"sin_cambios", "ajuste_dosis", "cambio_farmaco", "pase_a_cirugia"}
+
+        cs = ed.get("clinical_status")
+        if cs is not None and cs != "" and cs not in allowed_status:
+            raise ValueError("clinical_status inválido en seguimiento médico.")
+        ta = ed.get("therapy_adherence")
+        if ta is not None and ta != "" and ta not in allowed_adh:
+            raise ValueError("therapy_adherence inválido en seguimiento médico.")
+        tc = ed.get("therapy_change")
+        if tc is not None and tc != "" and tc not in allowed_chg:
+            raise ValueError("therapy_change inválido en seguimiento médico.")
+        lvef = ed.get("lvef_pct")
+        if lvef is not None and lvef != "":
+            if isinstance(lvef, bool):
+                raise ValueError("lvef_pct debe ser un entero entre 5 y 90.")
+            try:
+                lvef_i = int(lvef)
+                if float(lvef) != lvef_i:
+                    raise ValueError("lvef_pct debe ser entero.")
+            except (TypeError, ValueError) as exc:
+                raise ValueError("lvef_pct debe ser un entero entre 5 y 90.") from exc
+            if not (5 <= lvef_i <= 90):
+                raise ValueError("lvef_pct debe estar entre 5 y 90.")
+            ed["lvef_pct"] = lvef_i
+        self.extra_data = ed
+        return self
 
 
 def _ip_hash(ip: str) -> str:
@@ -1020,6 +1086,7 @@ async def list_cases(
     branch: Literal["cardiac", "vascular"] | None = Query(default=None),
     priority: Literal["electiva", "urgencia", "emergencia"] | None = Query(default=None),
     status: Literal["draft", "completed", "archived"] | None = Query(default=None),
+    management_type: Literal["quirurgico", "medico"] | None = Query(default=None),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     mrn: str | None = Query(default=None, max_length=80),
@@ -1035,6 +1102,7 @@ async def list_cases(
         branch=branch,
         priority=priority,
         status=status,
+        management_type=management_type,
         date_from=date_from,
         date_to=date_to,
         mrn_blind_idx=mrn_idx,
@@ -1097,7 +1165,9 @@ async def create_case(
                 "plan_tier": ent["plan_tier"],
             },
         )
-    case_code = await repo.reserve_next_case_code(payload.surgery_date.year)
+    is_medical = payload.management_type == "medico"
+    index_date = payload.evaluation_date if is_medical else payload.surgery_date
+    case_code = await repo.reserve_next_case_code(index_date.year, "CM" if is_medical else "CV")
     raw = payload.model_dump()
 
     db_data = {
@@ -1129,7 +1199,7 @@ async def create_case(
         action="case_create",
         case_code=case_code,
         client_ip_hash=_ip_hash(get_real_client_ip(request)),
-        meta={"branch": payload.branch},
+        meta={"branch": payload.branch, "management_type": payload.management_type},
     )
     return JSONResponse(
         status_code=201,
@@ -1147,7 +1217,7 @@ async def get_case(
     repo, cipher = _get_repo_and_cipher(request)
     row = await repo.get_case_by_code(case_code, owner_user_id=_owner_scope(user))
     if row is None:
-        raise AppError(code="NOT_FOUND", message="Caso quirúrgico no encontrado.", status_code=404)
+        raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
     followups_raw = await repo.list_followups_for_case(int(row["id"]))
     followups = [_decrypt_followup_row(f, cipher, str(row["case_code"])) for f in followups_raw]
     await repo.record_audit(
@@ -1173,7 +1243,7 @@ async def update_case(
     repo, cipher = _get_repo_and_cipher(request)
     existing = await repo.get_case_by_code(case_code, owner_user_id=_owner_scope(user))
     if existing is None:
-        raise AppError(code="NOT_FOUND", message="Caso quirúrgico no encontrado.", status_code=404)
+        raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
 
     cc = str(existing["case_code"])
     sent = payload.model_dump(exclude_unset=True)
@@ -1199,13 +1269,34 @@ async def update_case(
         else:
             updates[k] = v
 
+    merged = {**existing, **sent}
+    if merged.get("management_type") == "medico":
+        if not merged.get("evaluation_date"):
+            raise AppError(
+                code="VALIDATION_ERROR",
+                message="Un caso médico requiere la fecha de evaluación.",
+                status_code=422,
+            )
+    else:
+        missing = [
+            n
+            for n in ("surgery_date", "primary_proc_code", "primary_proc_label", "approach")
+            if not merged.get(n)
+        ]
+        if missing:
+            raise AppError(
+                code="VALIDATION_ERROR",
+                message="Un caso quirúrgico requiere: " + ", ".join(missing) + ".",
+                status_code=422,
+            )
+
     updated = await repo.update_case(
         case_code=cc,
         owner_user_id=_owner_scope(user),
         updates=updates,
     )
     if updated is None:
-        raise AppError(code="NOT_FOUND", message="Caso quirúrgico no encontrado.", status_code=404)
+        raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
     await repo.record_audit(
         user_id=int(user["id"]),
         action="case_update",
@@ -1230,7 +1321,7 @@ async def delete_case(
     cc = case_code.strip().upper()
     ok = await repo.soft_delete_case(case_code=cc, owner_user_id=_owner_scope(user))
     if not ok:
-        raise AppError(code="NOT_FOUND", message="Caso quirúrgico no encontrado.", status_code=404)
+        raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
     await repo.record_audit(
         user_id=int(user["id"]),
         action="case_delete",
@@ -1254,7 +1345,7 @@ async def upsert_case_followup(
     repo, cipher = _get_repo_and_cipher(request)
     existing = await repo.get_case_by_code(case_code, owner_user_id=_owner_scope(user))
     if existing is None:
-        raise AppError(code="NOT_FOUND", message="Caso quirúrgico no encontrado.", status_code=404)
+        raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
     cc = str(existing["case_code"])
     enc_notes = cipher.encrypt_field(
         payload.notes, case_code=cc, field_name=f"followup_{payload.milestone}"
@@ -1369,6 +1460,7 @@ async def export_anonymized_dataset(
     request: Request,
     format: Literal["xlsx", "csv", "zip", "json"] = Query(default="xlsx"),
     branch: Literal["cardiac", "vascular"] | None = Query(default=None),
+    management_type: Literal["quirurgico", "medico"] | None = Query(default=None),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     user: dict[str, Any] = Depends(require_clinical_auth),
@@ -1394,10 +1486,18 @@ async def export_anonymized_dataset(
 
     owner = _owner_scope(user)
     cases = await repo.list_cases_for_export(
-        owner_user_id=owner, branch=branch, date_from=date_from, date_to=date_to
+        owner_user_id=owner,
+        branch=branch,
+        management_type=management_type,
+        date_from=date_from,
+        date_to=date_to,
     )
     followups = await repo.list_followups_for_export(
-        owner_user_id=owner, branch=branch, date_from=date_from, date_to=date_to
+        owner_user_id=owner,
+        branch=branch,
+        management_type=management_type,
+        date_from=date_from,
+        date_to=date_to,
     )
     stamp = datetime.now(UTC).strftime("%Y%m%d")
 

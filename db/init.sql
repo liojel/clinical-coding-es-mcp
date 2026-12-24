@@ -311,8 +311,10 @@ CREATE INDEX IF NOT EXISTS idx_ca_subs_created
     ON public.cardioasist_subscriptions (created_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.cardioasist_case_counters (
-    case_year  smallint PRIMARY KEY,
-    last_seq   integer NOT NULL DEFAULT 0 CHECK (last_seq >= 0)
+    prefix     text NOT NULL DEFAULT 'CV',
+    case_year  smallint NOT NULL,
+    last_seq   integer NOT NULL DEFAULT 0 CHECK (last_seq >= 0),
+    PRIMARY KEY (prefix, case_year)
 );
 
 CREATE TABLE IF NOT EXISTS public.cardioasist_cases (
@@ -367,11 +369,19 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_cases (
     rutherford_grade           smallint CHECK (rutherford_grade BETWEEN 0 AND 6),
     fontaine_stage             text CHECK (fontaine_stage IN ('I', 'IIa', 'IIb', 'III', 'IV')),
     preop_abi                  numeric(4,2) CHECK (preop_abi BETWEEN 0 AND 2.5),
-    surgery_date               date NOT NULL,
-    primary_proc_code          text NOT NULL,
-    primary_proc_label         text NOT NULL,
+    management_type            text NOT NULL DEFAULT 'quirurgico'
+        CONSTRAINT chk_ca_cases_mgmt_type CHECK (management_type IN ('quirurgico', 'medico')),
+    evaluation_date            date,
+    management_plan            text
+        CONSTRAINT chk_ca_cases_mgmt_plan CHECK (
+            management_plan IS NULL
+            OR management_plan IN ('tratamiento_medico', 'vigilancia', 'derivacion', 'pendiente_decision')
+        ),
+    surgery_date               date,
+    primary_proc_code          text,
+    primary_proc_label         text,
     associated_procs           jsonb NOT NULL DEFAULT '[]'::jsonb,
-    approach                   text NOT NULL CHECK (approach IN (
+    approach                   text CHECK (approach IN (
                                    'esternotomia', 'minitoracotomia', 'abierto', 'endovascular', 'hibrido'
                                )),
     surgery_duration_min       integer CHECK (surgery_duration_min BETWEEN 1 AND 2400),
@@ -398,8 +408,21 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_cases (
     extra_protocol_data        jsonb NOT NULL DEFAULT '{}'::jsonb,
     deleted_at                 timestamptz,
     created_at                 timestamptz NOT NULL DEFAULT now(),
-    updated_at                 timestamptz NOT NULL DEFAULT now()
+    updated_at                 timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT chk_ca_cases_surgical_fields CHECK (
+        (management_type = 'medico' AND evaluation_date IS NOT NULL)
+        OR (
+            management_type = 'quirurgico'
+            AND surgery_date IS NOT NULL
+            AND primary_proc_code IS NOT NULL
+            AND primary_proc_label IS NOT NULL
+            AND approach IS NOT NULL
+        )
+    )
 );
+
+CREATE INDEX IF NOT EXISTS idx_ca_cases_mgmt
+    ON public.cardioasist_cases (owner_user_id, management_type) WHERE deleted_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_ca_cases_owner_date
     ON public.cardioasist_cases (owner_user_id, surgery_date DESC) WHERE deleted_at IS NULL;
@@ -413,7 +436,7 @@ CREATE INDEX IF NOT EXISTS idx_ca_cases_extra_gin
 CREATE TABLE IF NOT EXISTS public.cardioasist_followups (
     id               bigserial PRIMARY KEY,
     case_id          bigint NOT NULL REFERENCES public.cardioasist_cases(id) ON DELETE CASCADE,
-    milestone        text NOT NULL CHECK (milestone IN ('30d', '6m', '1a', 'otro')),
+    milestone        text NOT NULL CHECK (milestone IN ('30d', '1m', '3m', '6m', '1a', 'otro')),
     followup_date    date NOT NULL,
     vital_status     text NOT NULL CHECK (vital_status IN ('vivo', 'fallecido', 'perdido')),
     nyha_class       smallint CHECK (nyha_class BETWEEN 1 AND 4),
@@ -429,7 +452,7 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_followups (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_followup_milestone
     ON public.cardioasist_followups (case_id, milestone)
-    WHERE milestone IN ('30d', '6m', '1a');
+    WHERE milestone IN ('30d', '1m', '3m', '6m', '1a');
 
 CREATE INDEX IF NOT EXISTS idx_ca_followups_case
     ON public.cardioasist_followups (case_id, followup_date DESC);

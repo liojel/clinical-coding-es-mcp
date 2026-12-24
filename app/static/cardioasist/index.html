@@ -1,545 +1,559 @@
 <!doctype html>
 <html lang="es">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <meta name="theme-color" content="#0b1220" />
-  <meta name="description" content="CardioAsist v2: registro quirúrgico cardiovascular cifrado y referencia clínica AEMPS CIMA, CIE-10/11 y LOINC." />
-  <link rel="manifest" href="/cardioasist/manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="/cardioasist/icon.svg" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/cardioasist/icon-192.png" />
-  <link rel="apple-touch-icon" sizes="192x192" href="/cardioasist/icon-192.png" />
-  <link rel="stylesheet" href="/cardioasist/styles.css?v=8" />
-  <title>CardioAsist</title>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0b1220" />
+<meta name="description" content="CardioAsist v2: registro quirúrgico cardiovascular cifrado y referencia clínica AEMPS CIMA, CIE-10/11 y LOINC." />
+<link rel="manifest" href="/cardioasist/manifest.webmanifest" />
+<link rel="icon" type="image/svg+xml" href="/cardioasist/icon.svg" />
+<link rel="icon" type="image/png" sizes="192x192" href="/cardioasist/icon-192.png" />
+<link rel="apple-touch-icon" sizes="192x192" href="/cardioasist/icon-192.png" />
+<link rel="stylesheet" href="/cardioasist/styles.css?v=10" />
+<title>CardioAsist</title>
 </head>
 <body>
-  <div id="auth-screen" class="auth-screen" hidden>
-    <div class="auth-card">
-      <div class="brand-row">
-        <img src="/cardioasist/icon.svg" alt="CardioAsist" class="brand-icon" />
-        <div>
-          <h1>CardioAsist</h1>
-          <p class="muted">Registro Quirúrgico CV · AEMPS CIMA + CIE/LOINC</p>
-        </div>
-      </div>
-
-      <div class="mode-switch" role="tablist" aria-label="Modo de acceso">
-        <button id="mode-clinical-btn" type="button" class="mode-btn active">Registro Clínico</button>
-        <button id="mode-colleague-btn" type="button" class="mode-btn">Referencia Colega</button>
-      </div>
-
-      <form id="clinical-login-form" class="login-stack" autocomplete="off">
-        <p class="auth-copy">
-          Registro quirúrgico CV cifrado <strong>AES-256-GCM</strong>. Cookie <strong>HttpOnly</strong> (12h).
-        </p>
-        <div>
-          <label for="clin-username">Usuario o correo</label>
-          <input id="clin-username" type="text" placeholder="usuario o correo" autocomplete="username" required />
-        </div>
-        <div>
-          <label for="clin-password">Contraseña</label>
-          <input id="clin-password" type="password" placeholder="••••••••" autocomplete="current-password" required />
-        </div>
-        <button id="clin-login-btn" type="submit" class="btn-primary">Entrar al Registro CV</button>
-        <div class="auth-links">
-          <button id="open-register-btn" type="button" class="link-btn">Crear cuenta médica</button>
-          <button id="open-forgot-btn" type="button" class="link-btn">¿Olvidaste tu contraseña?</button>
-        </div>
-      </form>
-
-      <form id="clinical-register-form" class="login-stack" autocomplete="off" hidden>
-        <p class="auth-copy">Prueba inmediata: <strong>5 casos / 30 días</strong>. Requiere n.º de colegiado (auditoría posterior).</p>
-        <input id="reg-name" type="text" placeholder="Nombre profesional (ej. Dra. Ana Gómez)" required />
-        <input id="reg-username" type="text" placeholder="Usuario (ej. dra.gomez)" required />
-        <input id="reg-email" type="email" placeholder="Correo profesional" required />
-        <div class="reg-row">
-          <input id="reg-country" type="text" maxlength="2" value="VE" placeholder="País (VE)" required />
-          <input id="reg-license" type="text" placeholder="N.º colegiado *" required />
-        </div>
-        <input id="reg-specialty" type="text" value="Cirugía Cardiovascular" placeholder="Especialidad" required />
-        <input id="reg-password" type="password" minlength="8" placeholder="Contraseña (mín. 8)" required />
-        <button id="reg-submit-btn" type="submit" class="btn-primary">Registrarme y empezar</button>
-        <button id="reg-back-btn" type="button" class="link-btn">Volver a iniciar sesión</button>
-      </form>
-
-      <form id="clinical-forgot-form" class="login-stack" autocomplete="off" hidden>
-        <p class="auth-copy">Ingresa tu usuario o correo. Te enviaremos un enlace único (15 min).</p>
-        <input id="forgot-ident" type="text" placeholder="Usuario o correo" required />
-        <button id="forgot-submit-btn" type="submit" class="btn-primary">Enviar enlace</button>
-        <button id="forgot-back-btn" type="button" class="link-btn">Volver a iniciar sesión</button>
-      </form>
-
-      <form id="clinical-reset-form" class="login-stack" autocomplete="off" hidden>
-        <p class="auth-copy">Define tu nueva contraseña para CardioAsist.</p>
-        <input id="reset-new-pwd" type="password" minlength="8" placeholder="Nueva contraseña (mín. 8)" required />
-        <button id="reset-submit-btn" type="submit" class="btn-primary">Guardar nueva contraseña</button>
-        <button id="reset-back-btn" type="button" class="link-btn">Volver a iniciar sesión</button>
-      </form>
-
-      <form id="login-form" class="login-stack" autocomplete="off" hidden>
-        <p class="auth-copy">
-          Acceso exclusivo de referencia (fármacos y códigos) mediante llave personal nominativa. Cookie <strong>HttpOnly</strong> por 30 días.
-        </p>
-        <div>
-          <label for="api-key-input">Llave de acceso</label>
-          <input id="api-key-input" type="password" placeholder="kmd_clin_..." required />
-        </div>
-        <button id="login-btn" type="submit" class="btn-primary">Activar acceso</button>
-      </form>
-
-      <p id="login-error" class="error-text" hidden></p>
-      <div id="auth-security-banner" class="pii-banner">
-        Datos nominales protegidos con cifrado <strong>AES-256-GCM</strong> en servidor. Cero PHI en <code>localStorage</code> o caché local.
-      </div>
-    </div>
-  </div>
-
-  <div id="app-shell" class="app-shell" hidden>
-    <header class="topbar">
-      <div class="brand-inline">
-        <img src="/cardioasist/icon.svg" alt="CardioAsist" class="brand-icon-sm" />
-        <div>
-          <div class="brand-title">CardioAsist</div>
-          <div id="session-meta" class="muted tiny">Sesión activa</div>
-        </div>
-      </div>
-      <div class="topbar-actions">
-        <button id="install-btn" type="button" class="btn-install">Instalar</button>
-        <button id="logout-btn" type="button" class="btn-ghost">Salir</button>
-      </div>
-    </header>
-
-    <div id="install-guide" class="ios-hint" hidden>
-      <span id="install-guide-text">Pulsa el menú del navegador (⋮) → <strong>Añadir a pantalla de inicio</strong> → <strong>Instalar</strong>.</span>
-      <button id="install-guide-close" type="button" class="btn-ghost tiny">OK</button>
-    </div>
-
-    <div id="pii-strip" class="pii-strip">
-      Referencia oficial AEMPS CIMA / CIE / LOINC · <strong>Cero datos de pacientes (PII)</strong>
-    </div>
-
-    <main class="content">
-      <!-- Vista Registro Quirúrgico CV -->
-      <section id="view-registry" class="view" hidden>
-        <div id="clinical-gate-card" class="auth-card" hidden>
-          <h2>Acceso a Registro Quirúrgico CV</h2>
-          <p class="auth-copy">
-            Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o cargar casos con cifrado <strong>AES-256-GCM</strong>. No cierra tu sesión de referencia.
-          </p>
-          <form id="clinical-gate-form" class="login-stack" autocomplete="off">
-            <div><label for="gate-username">Usuario o correo</label><input id="gate-username" type="text" placeholder="usuario o correo" autocomplete="username" required /></div>
-            <div><label for="gate-password">Contraseña</label><input id="gate-password" type="password" placeholder="••••••••" autocomplete="current-password" required /></div>
-            <button id="gate-login-btn" type="submit" class="btn-primary">Activar Registro CV</button>
-          </form>
-          <div class="auth-links">
-            <button id="gate-go-reg-btn" type="button" class="link-btn">Crear cuenta médica</button>
-            <button id="gate-go-forgot-btn" type="button" class="link-btn">¿Olvidaste tu contraseña?</button>
-          </div>
-          <p id="gate-login-error" class="error-text" hidden></p>
-        </div>
-
-        <div id="plan-strip" class="plan-strip" hidden>
-          <span id="plan-strip-text">Plan</span>
-          <button id="open-upgrade-btn" type="button" class="btn-secondary tiny">Actualizar plan</button>
-        </div>
-
-        <div id="upgrade-banner" class="warn-strip" hidden>
-          <span id="upgrade-banner-text">Límite alcanzado.</span>
-          <button id="banner-upgrade-btn" type="button" class="btn-primary tiny">Ver planes</button>
-        </div>
-
-        <div id="upgrade-panel" class="detail-panel" hidden>
-          <div class="detail-head">
-            <h2>Planes CardioAsist v2</h2>
-            <button id="close-upgrade-btn" type="button" class="btn-ghost tiny">Cerrar</button>
-          </div>
-          <div class="mode-switch">
-            <button id="cyc-annual-btn" type="button" class="mode-btn active">Anual (ahorra)</button>
-            <button id="cyc-monthly-btn" type="button" class="mode-btn">Mensual</button>
-          </div>
-          <div id="upgrade-meta" class="muted tiny"></div>
-          <select id="upg-plan" aria-label="Plan">
-            <option value="early_adopter">Early Adopter ($119/año · $12/mes)</option>
-            <option value="pro">Pro Especialista ($179/año · $19/mes)</option>
-            <option value="resident">Residente / Fellow ($79/año · $9/mes)</option>
-          </select>
-          <div class="mode-switch">
-            <button id="pay-tab-pm" type="button" class="mode-btn active">Pago Móvil BDV</button>
-            <button id="pay-tab-crypto" type="button" class="mode-btn">USDC / USDT (BSC)</button>
-          </div>
-          <form id="pay-pm-form" class="login-stack" autocomplete="off">
-            <div id="pm-info-box" class="muted tiny">Cargando tasa BCV...</div>
-            <input id="pm-ref-input" type="text" placeholder="N.º referencia bancaria" required />
-            <button id="pm-verify-btn" type="submit" class="btn-primary">Verificar Pago Móvil</button>
-          </form>
-          <form id="pay-crypto-form" class="login-stack" autocomplete="off" hidden>
-            <select id="crypto-token" aria-label="Token">
-              <option value="USDC">USDC (BEP-20 · UE/MiCA)</option>
-              <option value="USDT">USDT (BEP-20)</option>
-            </select>
-            <div id="crypto-info-box" class="muted tiny">Billetera BEP-20: —</div>
-            <button id="copy-wallet-btn" type="button" class="btn-secondary tiny">Copiar billetera</button>
-            <input id="crypto-tx-input" type="text" placeholder="tx_hash (0x...)" required />
-            <button id="crypto-verify-btn" type="submit" class="btn-primary">Verificar pago cripto</button>
-          </form>
-          <p id="upgrade-feedback" class="muted tiny" hidden></p>
-        </div>
-
-        <div id="must-change-pwd-banner" class="warn-strip" hidden>
-          <span>Por seguridad, actualiza tu contraseña inicial.</span>
-          <button id="open-pwd-btn" type="button" class="btn-secondary tiny">Cambiar</button>
-        </div>
-
-        <div id="pwd-panel" class="detail-panel" hidden>
-          <div class="detail-head">
-            <h2>Cambiar contraseña</h2>
-            <button id="close-pwd-btn" type="button" class="btn-ghost tiny">Cerrar</button>
-          </div>
-          <form id="change-pwd-form" class="login-stack">
-            <div><label for="pwd-current">Contraseña actual</label><input id="pwd-current" type="password" required /></div>
-            <div><label for="pwd-new">Nueva contraseña (mín. 8)</label><input id="pwd-new" type="password" minlength="8" required /></div>
-            <button type="submit" class="btn-primary">Actualizar contraseña</button>
-          </form>
-        </div>
-
-        <div id="registry-list-pane">
-          <div class="section-head">
-            <h2>Registro Quirúrgico CV</h2>
-            <button id="new-case-btn" type="button" class="btn-primary">+ Nuevo caso</button>
-          </div>
-          <form id="case-filter-form" class="filter-grid">
-            <input id="case-search" type="search" placeholder="Buscar CV-..., nombre o historia..." />
-            <select id="case-filter-branch" aria-label="Rama">
-              <option value="">Todas las ramas</option>
-              <option value="cardiac">Cardíaca</option>
-              <option value="vascular">Vascular</option>
-            </select>
-            <button type="submit" class="btn-secondary">Filtrar</button>
-          </form>
-          <div id="cases-status" class="muted small status-line"></div>
-          <div id="cases-list" class="card-list"></div>
-        </div>
-
-        <div id="case-editor-pane" hidden>
-          <div class="detail-head">
-            <div>
-              <h2 id="editor-title">Nuevo caso quirúrgico</h2>
-              <p id="editor-subtitle" class="muted tiny">Ficha en 4 pestañas · Cifrado AES-256-GCM</p>
-            </div>
-            <button id="close-editor-btn" type="button" class="btn-ghost tiny">Volver</button>
-          </div>
-
-          <div class="tab-bar" role="tablist">
-            <button type="button" class="tab-pill active" data-ctab="1">1. Identif.</button>
-            <button type="button" class="tab-pill" data-ctab="2">2. Pre-op</button>
-            <button type="button" class="tab-pill" data-ctab="3">3. Intra-op</button>
-            <button type="button" class="tab-pill" data-ctab="4">4. Post-op</button>
-          </div>
-
-          <form id="case-form" autocomplete="off">
-            <!-- Pestaña 1 -->
-            <div class="ctab-pane" data-ctab-pane="1">
-              <div class="form-grid">
-                <div class="span-2"><label for="f-full-name">Nombre completo *</label><input id="f-full-name" type="text" required /></div>
-                <div><label for="f-mrn">N.º historia clínica *</label><input id="f-mrn" type="text" required /></div>
-                <div><label for="f-hospital">Hospital / centro</label><input id="f-hospital" type="text" /></div>
-                <div><label for="f-age">Edad (años) *</label><input id="f-age" type="number" min="0" max="120" required /></div>
-                <div>
-                  <label for="f-sex">Sexo *</label>
-                  <select id="f-sex"><option value="M">M</option><option value="F">F</option><option value="O">Otro</option></select>
-                </div>
-                <div><label for="f-weight">Peso (kg)</label><input id="f-weight" type="number" step="0.1" min="1" max="350" /></div>
-                <div><label for="f-height">Talla (cm)</label><input id="f-height" type="number" step="0.1" min="30" max="250" /></div>
-                <div><label for="f-bmi">IMC (auto)</label><input id="f-bmi" type="text" readonly placeholder="—" /></div>
-                <div>
-                  <label for="f-status">Estado</label>
-                  <select id="f-status"><option value="draft">Borrador</option><option value="completed">Completo</option><option value="archived">Archivado</option></select>
-                </div>
-              </div>
-            </div>
-
-            <!-- Pestaña 2 -->
-            <div class="ctab-pane" data-ctab-pane="2" hidden>
-              <div class="form-grid">
-                <div>
-                  <label for="f-branch">Rama quirúrgica *</label>
-                  <select id="f-branch"><option value="cardiac">Cardíaca</option><option value="vascular">Vascular</option></select>
-                </div>
-                <div>
-                  <label for="f-priority">Prioridad *</label>
-                  <select id="f-priority"><option value="electiva">Electiva</option><option value="urgencia">Urgencia</option><option value="emergencia">Emergencia</option></select>
-                </div>
-                <div class="span-2">
-                  <label for="dx-search">Buscar diagnóstico</label>
-                  <div class="search-bar">
-                    <select id="f-dx-system" aria-label="Sistema de codificación"><option value="CIE11">CIE-11</option><option value="CIE10-DX">CIE-10</option></select>
-                    <input id="dx-search" type="search" placeholder="Ej. estenosis aórtica, aneurisma..." />
-                    <button id="dx-search-btn" type="button" class="btn-secondary">Buscar</button>
-                  </div>
-                  <div id="dx-suggestions" class="suggest-list"></div>
-                </div>
-                <div><label for="f-dx-code">Código diagnóstico *</label><input id="f-dx-code" type="text" required /></div>
-                <div><label for="f-dx-label">Diagnóstico principal *</label><input id="f-dx-label" type="text" required /></div>
-                <div><label for="f-lvef">FEVI (%)</label><input id="f-lvef" type="number" min="5" max="90" /></div>
-                <div>
-                  <label for="f-nyha">NYHA</label>
-                  <select id="f-nyha"><option value="">—</option><option value="1">I</option><option value="2">II</option><option value="3">III</option><option value="4">IV</option></select>
-                </div>
-                <div><label for="f-creat">Creatinina (mg/dL)</label><input id="f-creat" type="number" step="0.01" min="0.1" max="30" /></div>
-                <div>
-                  <label for="f-smoking">Tabaquismo</label>
-                  <select id="f-smoking"><option value="nunca">Nunca</option><option value="exfumador">Exfumador</option><option value="activo">Activo</option></select>
-                </div>
-              </div>
-              <div class="check-grid">
-                <label class="chk"><input id="c-hta" type="checkbox" /> HTA</label>
-                <label class="chk"><input id="c-dm" type="checkbox" /> DM</label>
-                <label class="chk"><input id="c-dmi" type="checkbox" /> DM insulin.</label>
-                <label class="chk"><input id="c-dys" type="checkbox" /> Dislip.</label>
-                <label class="chk"><input id="c-ckd" type="checkbox" /> ERC</label>
-                <label class="chk"><input id="c-copd" type="checkbox" /> EPOC</label>
-                <label class="chk"><input id="c-afib" type="checkbox" /> FA previa</label>
-                <label class="chk"><input id="c-stroke" type="checkbox" /> ACV previo</label>
-                <label class="chk"><input id="c-prior-cv" type="checkbox" /> Cx CV previa</label>
-              </div>
-              <div id="cardiac-preop-box" class="cond-box">
-                <div class="cond-title">Específicos Cardíaca</div>
-                <div class="form-grid">
-                  <div><label for="f-euroscore">EuroSCORE II (%)</label><input id="f-euroscore" type="number" step="0.01" min="0" max="100" /></div>
-                  <div>
-                    <label for="f-ccs">Angina CCS</label>
-                    <select id="f-ccs"><option value="">—</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
-                  </div>
-                </div>
-                <label class="chk"><input id="c-critical" type="checkbox" /> Estado crítico pre-op</label>
-              </div>
-              <div id="vascular-preop-box" class="cond-box" hidden>
-                <div class="cond-title">Específicos Vascular</div>
-                <div class="form-grid">
-                  <div>
-                    <label for="f-vasc-terr">Territorio</label>
-                    <select id="f-vasc-terr">
-                      <option value="">—</option><option value="aortico">Aórtico</option><option value="carotideo">Carotídeo</option>
-                      <option value="aortoiliaco">Aortoilíaco</option><option value="femoropopliteo">Femoropoplíteo</option>
-                      <option value="infrapopliteo">Infrapoplíteo</option><option value="acceso_dialisis">Acceso diálisis</option>
-                      <option value="venoso">Venoso</option><option value="otro">Otro</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label for="f-rutherford">Rutherford</label>
-                    <select id="f-rutherford"><option value="">—</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select>
-                  </div>
-                  <div>
-                    <label for="f-fontaine">Fontaine</label>
-                    <select id="f-fontaine"><option value="">—</option><option value="I">I</option><option value="IIa">IIa</option><option value="IIb">IIb</option><option value="III">III</option><option value="IV">IV</option></select>
-                  </div>
-                  <div><label for="f-abi">ITB pre-op</label><input id="f-abi" type="number" step="0.01" min="0" max="2.5" /></div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Pestaña 3 -->
-            <div class="ctab-pane" data-ctab-pane="3" hidden>
-              <div class="form-grid">
-                <div><label for="f-surg-date">Fecha quirúrgica *</label><input id="f-surg-date" type="date" required /></div>
-                <div>
-                  <label for="f-approach">Abordaje *</label>
-                  <select id="f-approach">
-                    <option value="esternotomia">Esternotomía</option><option value="minitoracotomia">Minitoracotomía</option>
-                    <option value="abierto">Abierto</option><option value="endovascular">Endovascular</option><option value="hibrido">Híbrido</option>
-                  </select>
-                </div>
-                <div class="span-2">
-                  <label for="pcs-search">Buscar procedimiento CIE-10-PCS</label>
-                  <div class="search-bar">
-                    <input id="pcs-search" type="search" placeholder="Ej. sustitución válvula, bypass..." />
-                    <button id="pcs-search-btn" type="button" class="btn-secondary">Buscar</button>
-                  </div>
-                  <div id="pcs-suggestions" class="suggest-list"></div>
-                </div>
-                <div><label for="f-proc-code">Código CIE-10-PCS *</label><input id="f-proc-code" type="text" required /></div>
-                <div><label for="f-proc-label">Procedimiento principal *</label><input id="f-proc-label" type="text" required /></div>
-                <div><label for="f-dur">Duración total (min)</label><input id="f-dur" type="number" min="1" max="2400" /></div>
-                <div><label for="f-ebl">Sangrado est. (mL)</label><input id="f-ebl" type="number" min="0" max="20000" /></div>
-                <div class="cardiac-intra"><label for="f-cpb">CEC / Bomba (min)</label><input id="f-cpb" type="number" min="0" max="1200" /></div>
-                <div class="cardiac-intra"><label for="f-clamp">Pinzamiento Ao (min)</label><input id="f-clamp" type="number" min="0" max="900" /></div>
-                <div><label for="f-rbc">C. Globular (U)</label><input id="f-rbc" type="number" min="0" max="50" value="0" /></div>
-                <div><label for="f-ffp">Plasma (U)</label><input id="f-ffp" type="number" min="0" max="50" value="0" /></div>
-                <div><label for="f-plt">Plaquetas (U)</label><input id="f-plt" type="number" min="0" max="50" value="0" /></div>
-                <div class="span-2"><label for="f-devices">Dispositivos / prótesis / stents (uno por línea: tipo | marca | tamaño)</label><textarea id="f-devices" rows="2" placeholder="Válvula mecánica | St. Jude | 23mm"></textarea></div>
-              </div>
-            </div>
-
-            <!-- Pestaña 4 -->
-            <div class="ctab-pane" data-ctab-pane="4" hidden>
-              <div class="form-grid">
-                <div><label for="f-icu">Días en UCI</label><input id="f-icu" type="number" step="0.5" min="0" max="365" /></div>
-                <div><label for="f-los">Estancia hosp. (días)</label><input id="f-los" type="number" step="0.5" min="0" max="365" /></div>
-                <div><label for="f-vent">Ventilación mec. (h)</label><input id="f-vent" type="number" step="0.5" min="0" max="5000" /></div>
-                <div>
-                  <label for="f-discharge">Estado al alta</label>
-                  <select id="f-discharge"><option value="">—</option><option value="vivo">Vivo</option><option value="fallecido">Fallecido</option><option value="traslado">Traslado</option><option value="en_curso">En curso</option></select>
-                </div>
-                <div>
-                  <label for="f-mort30">Mortalidad 30 días</label>
-                  <select id="f-mort30"><option value="">Pendiente</option><option value="false">No</option><option value="true">Sí</option></select>
-                </div>
-              </div>
-              <div class="check-grid">
-                <label class="chk"><input id="cp-bleed" type="checkbox" /> Sangrado / Reop</label>
-                <label class="chk"><input id="cp-afib" type="checkbox" /> FA post-op</label>
-                <label class="chk"><input id="cp-aki" type="checkbox" /> IRA</label>
-                <label class="chk"><input id="cp-inf" type="checkbox" /> Infección / Mediast.</label>
-                <label class="chk"><input id="cp-stroke" type="checkbox" /> ACV / AIT</label>
-                <label class="chk"><input id="cp-graft" type="checkbox" /> Trombosis injerto</label>
-                <label class="chk"><input id="cp-amp" type="checkbox" /> Amputación mayor</label>
-              </div>
-              <div>
-                <label for="f-notes">Notas libres de evolución (cifradas en reposo)</label>
-                <textarea id="f-notes" rows="3" placeholder="Evolución clínica protegida..."></textarea>
-              </div>
-              <div class="cond-box">
-                <div class="cond-title">Variables de protocolo (JSONB extensible)</div>
-                <div id="proto-rows" class="proto-rows"></div>
-                <button id="add-proto-btn" type="button" class="btn-secondary tiny">+ Añadir variable</button>
-              </div>
-            </div>
-
-            <div class="action-row editor-actions">
-              <button id="save-case-btn" type="submit" class="btn-primary">Guardar caso</button>
-              <button id="delete-case-btn" type="button" class="btn-ghost danger-txt" hidden>Archivar/Eliminar</button>
-            </div>
-          </form>
-
-          <div id="followup-box" class="cond-box" hidden>
-            <div class="cond-title">Seguimientos longitudinales (30d / 6m / 1a)</div>
-            <div id="followup-list" class="card-list"></div>
-            <form id="followup-form" class="form-grid" autocomplete="off">
-              <div>
-                <label for="fu-ms">Hito</label>
-                <select id="fu-ms"><option value="30d">30 días</option><option value="6m">6 meses</option><option value="1a">1 año</option><option value="otro">Otro</option></select>
-              </div>
-              <div><label for="fu-date">Fecha</label><input id="fu-date" type="date" required /></div>
-              <div>
-                <label for="fu-vital">Estado vital</label>
-                <select id="fu-vital"><option value="vivo">Vivo</option><option value="fallecido">Fallecido</option><option value="perdido">Perdido</option></select>
-              </div>
-              <div>
-                <label for="fu-patency">Permeabilidad</label>
-                <select id="fu-patency"><option value="">—</option><option value="no_aplica">N/A</option><option value="permeable">Permeable</option><option value="estenosis">Estenosis</option><option value="ocluido">Ocluido</option></select>
-              </div>
-              <div class="span-2"><label for="fu-notes">Notas control (cifradas)</label><input id="fu-notes" type="text" /></div>
-              <button type="submit" class="btn-secondary span-2">Guardar seguimiento</button>
-            </form>
-          </div>
-        </div>
-      </section>
-
-      <!-- Vista Estadísticas + Exportación Anonimizada -->
-      <section id="view-stats" class="view" hidden>
-        <div id="stats-gate-card" class="auth-card" hidden>
-          <h2>Estadísticas Quirúrgicas CV</h2>
-          <p class="auth-copy">
-            Inicia sesión con tu cuenta clínica para consultar KPIs en tiempo real y exportar datasets <strong>100% anonimizados</strong> (.xlsx / .csv).
-          </p>
-          <button id="stats-go-login-btn" type="button" class="btn-primary">Iniciar sesión clínica</button>
-        </div>
-
-        <div id="stats-content">
-          <div class="section-head">
-            <h2>Estadísticas Quirúrgicas</h2>
-            <button id="refresh-stats-btn" type="button" class="btn-secondary tiny">Actualizar</button>
-          </div>
-          <div class="filter-grid">
-            <select id="stats-branch" aria-label="Rama estadísticas">
-              <option value="">Todas</option><option value="cardiac">Cardíaca</option><option value="vascular">Vascular</option>
-            </select>
-            <input id="stats-from" type="date" aria-label="Desde" />
-            <input id="stats-to" type="date" aria-label="Hasta" />
-          </div>
-          <div class="action-row">
-            <button id="export-xlsx-btn" type="button" class="btn-primary">Exportar .xlsx Anonimizado</button>
-            <button id="export-zip-btn" type="button" class="btn-secondary">CSV + Diccionario (.zip)</button>
-            <button id="export-csv-btn" type="button" class="btn-ghost">Respaldo .csv</button>
-            <button id="export-json-btn" type="button" class="btn-ghost">Respaldo .json</button>
-          </div>
-          <p id="stats-plan-note" class="muted tiny">Exportación 100% libre de nombre, historia, hospital y notas. Solo identificador <code>CV-YYYY-NNNN</code>.</p>
-          <div id="stats-kpis" class="kpi-grid"></div>
-          <div id="stats-complications" class="cond-box"></div>
-          <div id="stats-durations" class="cond-box"></div>
-        </div>
-      </section>
-
-      <!-- Vista Fármacos (CIMA) -->
-      <section id="view-drugs" class="view">
-        <form id="drug-search-form" class="search-bar">
-          <input id="drug-query" type="search" placeholder="Buscar fármaco (ej. enalapril, atorvastatina)..." />
-          <button type="submit" class="btn-primary">Buscar</button>
-        </form>
-        <div class="chip-row" aria-label="Filtros cardiológicos rápidos">
-          <button type="button" class="chip" data-atc="C09">C09 IECA/ARA-II</button>
-          <button type="button" class="chip" data-atc="C07">C07 Betabloqueantes</button>
-          <button type="button" class="chip" data-atc="B01A">B01A Antitrombóticos</button>
-          <button type="button" class="chip" data-atc="C01B">C01B Antiarrítmicos</button>
-          <button type="button" class="chip" data-atc="C10AA">C10AA Estatinas</button>
-        </div>
-        <div id="drug-status" class="muted small status-line"></div>
-        <div id="drug-results" class="card-list"></div>
-        <div id="drug-detail" class="detail-panel" hidden></div>
-      </section>
-
-      <!-- Vista Códigos (CIE-10 / CIE-11 / LOINC) -->
-      <section id="view-codes" class="view" hidden>
-        <form id="code-search-form" class="code-form">
-          <div class="select-row">
-            <select id="code-system" aria-label="Sistema de codificación">
-              <option value="CIE10-DX">CIE-10-ES Diagnósticos</option>
-              <option value="CIE10-PCS">CIE-10-ES Procedimientos</option>
-              <option value="CIE11">CIE-11 (OMS)</option>
-              <option value="LOINC">LOINC Laboratorio</option>
-            </select>
-            <select id="loinc-region" aria-label="Región LOINC" hidden>
-              <option value="es">ES (España)</option>
-              <option value="ar">AR (Argentina)</option>
-              <option value="mx">MX (México)</option>
-            </select>
-          </div>
-          <div class="search-bar">
-            <input id="code-query" type="search" placeholder="Ej. insuficiencia cardiaca, troponina..." />
-            <button type="submit" class="btn-primary">Buscar</button>
-          </div>
-        </form>
-        <div id="code-status" class="muted small status-line"></div>
-        <div id="code-results" class="card-list"></div>
-      </section>
-
-      <!-- Vista Favoritos y Recientes (100% local, cero PHI) -->
-      <section id="view-favs" class="view" hidden>
-        <div class="section-head">
-          <h2>Favoritos locales</h2>
-          <button id="clear-favs-btn" type="button" class="btn-ghost tiny">Vaciar</button>
-        </div>
-        <div id="fav-list" class="card-list"></div>
-        <div class="section-head spaced">
-          <h2>Recientes</h2>
-          <button id="clear-recent-btn" type="button" class="btn-ghost tiny">Limpiar</button>
-        </div>
-        <div id="recent-list" class="card-list"></div>
-        <p class="muted tiny local-note">Solo se guardan identificadores públicos (nregistro/código) en este dispositivo.</p>
-      </section>
-    </main>
-
-    <nav id="bottom-nav" class="bottom-nav nav-5" aria-label="Navegación principal">
-      <button type="button" class="nav-btn" data-tab="registry">Registro</button>
-      <button type="button" class="nav-btn" data-tab="stats">Stats</button>
-      <button type="button" class="nav-btn active" data-tab="drugs">Fármacos</button>
-      <button type="button" class="nav-btn" data-tab="codes">Códigos</button>
-      <button type="button" class="nav-btn" data-tab="favs">Favoritos</button>
-    </nav>
-  </div>
-
-  <div id="toast" class="toast" hidden></div>
-  <script src="/cardioasist/clinical.js?v=9" defer></script>
-  <script src="/cardioasist/app.js?v=8" defer></script>
+<div id="auth-screen" class="auth-screen" hidden>
+<div class="auth-card">
+<div class="brand-row">
+<img src="/cardioasist/icon.svg" alt="CardioAsist" class="brand-icon" />
+<div>
+<h1>CardioAsist</h1>
+<p class="muted">Registro Quirúrgico CV · AEMPS CIMA + CIE/LOINC</p>
+</div>
+</div>
+<div class="mode-switch" role="tablist" aria-label="Modo de acceso">
+<button id="mode-clinical-btn" type="button" class="mode-btn active">Registro Clínico</button>
+<button id="mode-colleague-btn" type="button" class="mode-btn">Referencia Colega</button>
+</div>
+<form id="clinical-login-form" class="login-stack" autocomplete="off">
+<p class="auth-copy">
+Registro quirúrgico CV cifrado <strong>AES-256-GCM</strong>. Cookie <strong>HttpOnly</strong> (12h).
+</p>
+<div>
+<label for="clin-username">Usuario o correo</label>
+<input id="clin-username" type="text" placeholder="usuario o correo" autocomplete="username" required />
+</div>
+<div>
+<label for="clin-password">Contraseña</label>
+<input id="clin-password" type="password" placeholder="••••••••" autocomplete="current-password" required />
+</div>
+<button id="clin-login-btn" type="submit" class="btn-primary">Entrar al Registro CV</button>
+<div class="auth-links">
+<button id="open-register-btn" type="button" class="link-btn">Crear cuenta médica</button>
+<button id="open-forgot-btn" type="button" class="link-btn">¿Olvidaste tu contraseña?</button>
+</div>
+</form>
+<form id="clinical-register-form" class="login-stack" autocomplete="off" hidden>
+<p class="auth-copy">Prueba inmediata: <strong>5 casos / 30 días</strong>. Requiere n.º de colegiado (auditoría posterior).</p>
+<input id="reg-name" type="text" placeholder="Nombre profesional (ej. Dra. Ana Gómez)" required />
+<input id="reg-username" type="text" placeholder="Usuario (ej. dra.gomez)" required />
+<input id="reg-email" type="email" placeholder="Correo profesional" required />
+<div class="reg-row">
+<input id="reg-country" type="text" maxlength="2" value="VE" placeholder="País (VE)" required />
+<input id="reg-license" type="text" placeholder="N.º colegiado *" required />
+</div>
+<input id="reg-specialty" type="text" value="Cirugía Cardiovascular" placeholder="Especialidad" required />
+<input id="reg-password" type="password" minlength="8" placeholder="Contraseña (mín. 8)" required />
+<button id="reg-submit-btn" type="submit" class="btn-primary">Registrarme y empezar</button>
+<button id="reg-back-btn" type="button" class="link-btn">Volver a iniciar sesión</button>
+</form>
+<form id="clinical-forgot-form" class="login-stack" autocomplete="off" hidden>
+<p class="auth-copy">Ingresa tu usuario o correo. Te enviaremos un enlace único (15 min).</p>
+<input id="forgot-ident" type="text" placeholder="Usuario o correo" required />
+<button id="forgot-submit-btn" type="submit" class="btn-primary">Enviar enlace</button>
+<button id="forgot-back-btn" type="button" class="link-btn">Volver a iniciar sesión</button>
+</form>
+<form id="clinical-reset-form" class="login-stack" autocomplete="off" hidden>
+<p class="auth-copy">Define tu nueva contraseña para CardioAsist.</p>
+<input id="reset-new-pwd" type="password" minlength="8" placeholder="Nueva contraseña (mín. 8)" required />
+<button id="reset-submit-btn" type="submit" class="btn-primary">Guardar nueva contraseña</button>
+<button id="reset-back-btn" type="button" class="link-btn">Volver a iniciar sesión</button>
+</form>
+<form id="login-form" class="login-stack" autocomplete="off" hidden>
+<p class="auth-copy">
+Acceso exclusivo de referencia (fármacos y códigos) mediante llave personal nominativa. Cookie <strong>HttpOnly</strong> por 30 días.
+</p>
+<div>
+<label for="api-key-input">Llave de acceso</label>
+<input id="api-key-input" type="password" placeholder="kmd_clin_..." required />
+</div>
+<button id="login-btn" type="submit" class="btn-primary">Activar acceso</button>
+</form>
+<p id="login-error" class="error-text" hidden></p>
+<div id="auth-security-banner" class="pii-banner">
+Datos nominales protegidos con cifrado <strong>AES-256-GCM</strong> en servidor. Cero PHI en <code>localStorage</code> o caché local.
+</div>
+</div>
+</div>
+<div id="app-shell" class="app-shell" hidden>
+<header class="topbar">
+<div class="brand-inline">
+<img src="/cardioasist/icon.svg" alt="CardioAsist" class="brand-icon-sm" />
+<div>
+<div class="brand-title">CardioAsist</div>
+<div id="session-meta" class="muted tiny">Sesión activa</div>
+</div>
+</div>
+<div class="topbar-actions">
+<button id="install-btn" type="button" class="btn-install">Instalar</button>
+<button id="logout-btn" type="button" class="btn-ghost">Salir</button>
+</div>
+</header>
+<div id="install-guide" class="ios-hint" hidden>
+<span id="install-guide-text">Pulsa el menú del navegador (⋮) → <strong>Añadir a pantalla de inicio</strong> → <strong>Instalar</strong>.</span>
+<button id="install-guide-close" type="button" class="btn-ghost tiny">OK</button>
+</div>
+<div id="pii-strip" class="pii-strip">
+Referencia oficial AEMPS CIMA / CIE / LOINC · <strong>Cero datos de pacientes (PII)</strong>
+</div>
+<main class="content">
+<section id="view-registry" class="view" hidden>
+<div id="clinical-gate-card" class="auth-card" hidden>
+<h2>Acceso a Registro CV</h2>
+<p class="auth-copy">
+Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o cargar casos con cifrado <strong>AES-256-GCM</strong>. No cierra tu sesión de referencia.
+</p>
+<form id="clinical-gate-form" class="login-stack" autocomplete="off">
+<div><label for="gate-username">Usuario o correo</label><input id="gate-username" type="text" placeholder="usuario o correo" autocomplete="username" required /></div>
+<div><label for="gate-password">Contraseña</label><input id="gate-password" type="password" placeholder="••••••••" autocomplete="current-password" required /></div>
+<button id="gate-login-btn" type="submit" class="btn-primary">Activar Registro CV</button>
+</form>
+<div class="auth-links">
+<button id="gate-go-reg-btn" type="button" class="link-btn">Crear cuenta médica</button>
+<button id="gate-go-forgot-btn" type="button" class="link-btn">¿Olvidaste tu contraseña?</button>
+</div>
+<p id="gate-login-error" class="error-text" hidden></p>
+</div>
+<div id="plan-strip" class="plan-strip" hidden>
+<span id="plan-strip-text">Plan</span>
+<button id="open-upgrade-btn" type="button" class="btn-secondary tiny">Actualizar plan</button>
+</div>
+<div id="upgrade-banner" class="warn-strip" hidden>
+<span id="upgrade-banner-text">Límite alcanzado.</span>
+<button id="banner-upgrade-btn" type="button" class="btn-primary tiny">Ver planes</button>
+</div>
+<div id="upgrade-panel" class="detail-panel" hidden>
+<div class="detail-head">
+<h2>Planes CardioAsist v2</h2>
+<button id="close-upgrade-btn" type="button" class="btn-ghost tiny">Cerrar</button>
+</div>
+<div class="mode-switch">
+<button id="cyc-annual-btn" type="button" class="mode-btn active">Anual (ahorra)</button>
+<button id="cyc-monthly-btn" type="button" class="mode-btn">Mensual</button>
+</div>
+<div id="upgrade-meta" class="muted tiny"></div>
+<select id="upg-plan" aria-label="Plan">
+<option value="early_adopter">Early Adopter ($119/año · $12/mes)</option>
+<option value="pro">Pro Especialista ($179/año · $19/mes)</option>
+<option value="resident">Residente / Fellow ($79/año · $9/mes)</option>
+</select>
+<div class="mode-switch">
+<button id="pay-tab-pm" type="button" class="mode-btn active">Pago Móvil BDV</button>
+<button id="pay-tab-crypto" type="button" class="mode-btn">USDC / USDT (BSC)</button>
+</div>
+<form id="pay-pm-form" class="login-stack" autocomplete="off">
+<div id="pm-info-box" class="muted tiny">Cargando tasa BCV...</div>
+<input id="pm-ref-input" type="text" placeholder="N.º referencia bancaria" required />
+<button id="pm-verify-btn" type="submit" class="btn-primary">Verificar Pago Móvil</button>
+</form>
+<form id="pay-crypto-form" class="login-stack" autocomplete="off" hidden>
+<select id="crypto-token" aria-label="Token">
+<option value="USDC">USDC (BEP-20 · UE/MiCA)</option>
+<option value="USDT">USDT (BEP-20)</option>
+</select>
+<div id="crypto-info-box" class="muted tiny">Billetera BEP-20: —</div>
+<button id="copy-wallet-btn" type="button" class="btn-secondary tiny">Copiar billetera</button>
+<input id="crypto-tx-input" type="text" placeholder="tx_hash (0x...)" required />
+<button id="crypto-verify-btn" type="submit" class="btn-primary">Verificar pago cripto</button>
+</form>
+<p id="upgrade-feedback" class="muted tiny" hidden></p>
+</div>
+<div id="must-change-pwd-banner" class="warn-strip" hidden>
+<span>Por seguridad, actualiza tu contraseña inicial.</span>
+<button id="open-pwd-btn" type="button" class="btn-secondary tiny">Cambiar</button>
+</div>
+<div id="pwd-panel" class="detail-panel" hidden>
+<div class="detail-head">
+<h2>Cambiar contraseña</h2>
+<button id="close-pwd-btn" type="button" class="btn-ghost tiny">Cerrar</button>
+</div>
+<form id="change-pwd-form" class="login-stack">
+<div><label for="pwd-current">Contraseña actual</label><input id="pwd-current" type="password" required /></div>
+<div><label for="pwd-new">Nueva contraseña (mín. 8)</label><input id="pwd-new" type="password" minlength="8" required /></div>
+<button type="submit" class="btn-primary">Actualizar contraseña</button>
+</form>
+</div>
+<div id="registry-list-pane">
+<div class="section-head">
+<h2>Registro CV</h2>
+<button id="new-case-btn" type="button" class="btn-primary">+ Nuevo caso</button>
+</div>
+<form id="case-filter-form" class="filter-grid">
+<input id="case-search" type="search" placeholder="Buscar CV-/CM-, nombre o historia..." />
+<select id="case-filter-mgmt" aria-label="Manejo">
+<option value="">Todos</option>
+<option value="quirurgico">Quirúrgico (CV-)</option>
+<option value="medico">Médico (CM-)</option>
+</select>
+<select id="case-filter-branch" aria-label="Rama">
+<option value="">Todas las ramas</option>
+<option value="cardiac">Cardíaca</option>
+<option value="vascular">Vascular</option>
+</select>
+<button type="submit" class="btn-secondary">Filtrar</button>
+</form>
+<div id="cases-status" class="muted small status-line"></div>
+<div id="cases-list" class="card-list"></div>
+</div>
+<div id="case-editor-pane" hidden>
+<div class="detail-head">
+<div>
+<h2 id="editor-title">Nuevo caso</h2>
+<p id="editor-subtitle" class="muted tiny">Código CV-YYYY-NNNN generado al guardar</p>
+</div>
+<button id="close-editor-btn" type="button" class="btn-ghost tiny">Volver</button>
+</div>
+<div class="mode-switch" role="tablist" aria-label="Tipo de manejo">
+<button id="mgmt-surg-btn" type="button" class="mode-btn active">Quirúrgico (CV-)</button>
+<button id="mgmt-med-btn" type="button" class="mode-btn">Médico / No Qx (CM-)</button>
+</div>
+<div id="case-tab-bar" class="tab-bar" role="tablist">
+<button type="button" class="tab-pill active" data-ctab="1">1. Identif.</button>
+<button type="button" class="tab-pill" data-ctab="2">2. Pre-op</button>
+<button type="button" class="tab-pill" data-ctab="3">3. Intra-op</button>
+<button type="button" class="tab-pill" data-ctab="4">4. Post-op</button>
+</div>
+<form id="case-form" autocomplete="off">
+<input id="f-mgmt" type="hidden" value="quirurgico" />
+<div class="ctab-pane" data-ctab-pane="1">
+<div class="form-grid">
+<div class="span-2"><label for="f-full-name">Nombre completo *</label><input id="f-full-name" type="text" required /></div>
+<div><label for="f-mrn">N.º historia clínica *</label><input id="f-mrn" type="text" required /></div>
+<div><label for="f-hospital">Hospital / centro</label><input id="f-hospital" type="text" /></div>
+<div><label for="f-age">Edad (años) *</label><input id="f-age" type="number" min="0" max="120" required /></div>
+<div>
+<label for="f-sex">Sexo *</label>
+<select id="f-sex"><option value="M">M</option><option value="F">F</option><option value="O">Otro</option></select>
+</div>
+<div><label for="f-weight">Peso (kg)</label><input id="f-weight" type="number" step="0.1" min="1" max="350" /></div>
+<div><label for="f-height">Talla (cm)</label><input id="f-height" type="number" step="0.1" min="30" max="250" /></div>
+<div><label for="f-bmi">IMC (auto)</label><input id="f-bmi" type="text" readonly placeholder="—" /></div>
+<div>
+<label for="f-status">Estado</label>
+<select id="f-status"><option value="draft">Borrador</option><option value="completed">Completo</option><option value="archived">Archivado</option></select>
+</div>
+</div>
+</div>
+<div class="ctab-pane" data-ctab-pane="2" hidden>
+<div id="medical-plan-box" class="cond-box" hidden>
+<div class="cond-title">Evaluación y plan médico (no quirúrgico)</div>
+<div class="form-grid">
+<div><label for="f-eval-date">Fecha de evaluación *</label><input id="f-eval-date" type="date" /></div>
+<div>
+<label for="f-mgmt-plan">Plan de manejo</label>
+<select id="f-mgmt-plan">
+<option value="">—</option>
+<option value="tratamiento_medico">Tratamiento médico</option>
+<option value="vigilancia">Vigilancia</option>
+<option value="derivacion">Derivación</option>
+<option value="pendiente_decision">Pendiente de decisión</option>
+</select>
+</div>
+</div>
+</div>
+<div class="form-grid">
+<div>
+<label for="f-branch">Rama CV *</label>
+<select id="f-branch"><option value="cardiac">Cardíaca</option><option value="vascular">Vascular</option></select>
+</div>
+<div>
+<label for="f-priority">Prioridad *</label>
+<select id="f-priority"><option value="electiva">Electiva</option><option value="urgencia">Urgencia</option><option value="emergencia">Emergencia</option></select>
+</div>
+<div class="span-2">
+<label for="dx-search">Buscar diagnóstico</label>
+<div class="search-bar dx-search-bar">
+<select id="f-dx-system" aria-label="Sistema de codificación"><option value="CIE11">CIE-11</option><option value="CIE10-DX">CIE-10</option></select>
+<input id="dx-search" type="search" placeholder="Ej. estenosis aórtica, aneurisma..." />
+<button id="dx-search-btn" type="button" class="btn-secondary">Buscar</button>
+</div>
+<div id="dx-suggestions" class="suggest-list"></div>
+</div>
+<div><label for="f-dx-code">Código diagnóstico *</label><input id="f-dx-code" type="text" required /></div>
+<div><label for="f-dx-label">Diagnóstico principal *</label><input id="f-dx-label" type="text" required /></div>
+<div><label for="f-lvef">FEVI (%)</label><input id="f-lvef" type="number" min="5" max="90" /></div>
+<div>
+<label for="f-nyha">NYHA</label>
+<select id="f-nyha"><option value="">—</option><option value="1">I</option><option value="2">II</option><option value="3">III</option><option value="4">IV</option></select>
+</div>
+<div><label for="f-creat">Creatinina (mg/dL)</label><input id="f-creat" type="number" step="0.01" min="0.1" max="30" /></div>
+<div>
+<label for="f-smoking">Tabaquismo</label>
+<select id="f-smoking"><option value="nunca">Nunca</option><option value="exfumador">Exfumador</option><option value="activo">Activo</option></select>
+</div>
+</div>
+<div class="check-grid">
+<label class="chk"><input id="c-hta" type="checkbox" /> HTA</label>
+<label class="chk"><input id="c-dm" type="checkbox" /> DM</label>
+<label class="chk"><input id="c-dmi" type="checkbox" /> DM insulin.</label>
+<label class="chk"><input id="c-dys" type="checkbox" /> Dislip.</label>
+<label class="chk"><input id="c-ckd" type="checkbox" /> ERC</label>
+<label class="chk"><input id="c-copd" type="checkbox" /> EPOC</label>
+<label class="chk"><input id="c-afib" type="checkbox" /> FA previa</label>
+<label class="chk"><input id="c-stroke" type="checkbox" /> ACV previo</label>
+<label class="chk"><input id="c-prior-cv" type="checkbox" /> Cx CV previa</label>
+</div>
+<div id="cardiac-preop-box" class="cond-box">
+<div class="cond-title">Específicos Cardíaca</div>
+<div class="form-grid">
+<div><label for="f-euroscore">EuroSCORE II (%)</label><input id="f-euroscore" type="number" step="0.01" min="0" max="100" /></div>
+<div>
+<label for="f-ccs">Angina CCS</label>
+<select id="f-ccs"><option value="">—</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+</div>
+</div>
+<label class="chk"><input id="c-critical" type="checkbox" /> Estado crítico pre-op</label>
+</div>
+<div id="vascular-preop-box" class="cond-box" hidden>
+<div class="cond-title">Específicos Vascular</div>
+<div class="form-grid">
+<div>
+<label for="f-vasc-terr">Territorio</label>
+<select id="f-vasc-terr">
+<option value="">—</option><option value="aortico">Aórtico</option><option value="carotideo">Carotídeo</option>
+<option value="aortoiliaco">Aortoilíaco</option><option value="femoropopliteo">Femoropoplíteo</option>
+<option value="infrapopliteo">Infrapoplíteo</option><option value="acceso_dialisis">Acceso diálisis</option>
+<option value="venoso">Venoso</option><option value="otro">Otro</option>
+</select>
+</div>
+<div>
+<label for="f-rutherford">Rutherford</label>
+<select id="f-rutherford"><option value="">—</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select>
+</div>
+<div>
+<label for="f-fontaine">Fontaine</label>
+<select id="f-fontaine"><option value="">—</option><option value="I">I</option><option value="IIa">IIa</option><option value="IIb">IIb</option><option value="III">III</option><option value="IV">IV</option></select>
+</div>
+<div><label for="f-abi">ITB pre-op</label><input id="f-abi" type="number" step="0.01" min="0" max="2.5" /></div>
+</div>
+</div>
+</div>
+<div class="ctab-pane" data-ctab-pane="3" hidden>
+<div class="form-grid">
+<div><label for="f-surg-date">Fecha quirúrgica *</label><input id="f-surg-date" type="date" required /></div>
+<div>
+<label for="f-approach">Abordaje *</label>
+<select id="f-approach">
+<option value="esternotomia">Esternotomía</option><option value="minitoracotomia">Minitoracotomía</option>
+<option value="abierto">Abierto</option><option value="endovascular">Endovascular</option><option value="hibrido">Híbrido</option>
+</select>
+</div>
+<div class="span-2">
+<label for="pcs-search">Buscar procedimiento CIE-10-PCS</label>
+<div class="search-bar">
+<input id="pcs-search" type="search" placeholder="Ej. sustitución válvula, bypass..." />
+<button id="pcs-search-btn" type="button" class="btn-secondary">Buscar</button>
+</div>
+<div id="pcs-suggestions" class="suggest-list"></div>
+</div>
+<div><label for="f-proc-code">Código CIE-10-PCS *</label><input id="f-proc-code" type="text" required /></div>
+<div><label for="f-proc-label">Procedimiento principal *</label><input id="f-proc-label" type="text" required /></div>
+<div><label for="f-dur">Duración total (min)</label><input id="f-dur" type="number" min="1" max="2400" /></div>
+<div><label for="f-ebl">Sangrado est. (mL)</label><input id="f-ebl" type="number" min="0" max="20000" /></div>
+<div class="cardiac-intra"><label for="f-cpb">CEC / Bomba (min)</label><input id="f-cpb" type="number" min="0" max="1200" /></div>
+<div class="cardiac-intra"><label for="f-clamp">Pinzamiento Ao (min)</label><input id="f-clamp" type="number" min="0" max="900" /></div>
+<div><label for="f-rbc">C. Globular (U)</label><input id="f-rbc" type="number" min="0" max="50" value="0" /></div>
+<div><label for="f-ffp">Plasma (U)</label><input id="f-ffp" type="number" min="0" max="50" value="0" /></div>
+<div><label for="f-plt">Plaquetas (U)</label><input id="f-plt" type="number" min="0" max="50" value="0" /></div>
+<div class="span-2"><label for="f-devices">Dispositivos / prótesis / stents (uno por línea: tipo | marca | tamaño)</label><textarea id="f-devices" rows="2" placeholder="Válvula mecánica | St. Jude | 23mm"></textarea></div>
+</div>
+</div>
+<div class="ctab-pane" data-ctab-pane="4" hidden>
+<div id="postop-surg-only">
+<div class="form-grid">
+<div><label for="f-icu">Días en UCI</label><input id="f-icu" type="number" step="0.5" min="0" max="365" /></div>
+<div><label for="f-los">Estancia hosp. (días)</label><input id="f-los" type="number" step="0.5" min="0" max="365" /></div>
+<div><label for="f-vent">Ventilación mec. (h)</label><input id="f-vent" type="number" step="0.5" min="0" max="5000" /></div>
+<div>
+<label for="f-discharge">Estado al alta</label>
+<select id="f-discharge"><option value="">—</option><option value="vivo">Vivo</option><option value="fallecido">Fallecido</option><option value="traslado">Traslado</option><option value="en_curso">En curso</option></select>
+</div>
+<div>
+<label for="f-mort30">Mortalidad 30 días</label>
+<select id="f-mort30"><option value="">Pendiente</option><option value="false">No</option><option value="true">Sí</option></select>
+</div>
+</div>
+<div class="check-grid">
+<label class="chk"><input id="cp-bleed" type="checkbox" /> Sangrado / Reop</label>
+<label class="chk"><input id="cp-afib" type="checkbox" /> FA post-op</label>
+<label class="chk"><input id="cp-aki" type="checkbox" /> IRA</label>
+<label class="chk"><input id="cp-inf" type="checkbox" /> Infección / Mediast.</label>
+<label class="chk"><input id="cp-stroke" type="checkbox" /> ACV / AIT</label>
+<label class="chk"><input id="cp-graft" type="checkbox" /> Trombosis injerto</label>
+<label class="chk"><input id="cp-amp" type="checkbox" /> Amputación mayor</label>
+</div>
+</div>
+<div>
+<label for="f-notes">Notas libres de evolución (cifradas en reposo)</label>
+<textarea id="f-notes" rows="3" placeholder="Evolución clínica protegida..."></textarea>
+</div>
+<div class="cond-box">
+<div class="cond-title">Variables de protocolo (JSONB extensible)</div>
+<div id="proto-rows" class="proto-rows"></div>
+<button id="add-proto-btn" type="button" class="btn-secondary tiny">+ Añadir variable</button>
+</div>
+</div>
+<div class="action-row editor-actions">
+<button id="save-case-btn" type="submit" class="btn-primary">Guardar caso</button>
+<button id="convert-surg-btn" type="button" class="btn-secondary" hidden>Convertir a quirúrgico</button>
+<button id="delete-case-btn" type="button" class="btn-ghost danger-txt" hidden>Archivar/Eliminar</button>
+</div>
+</form>
+<div id="followup-box" class="cond-box" hidden>
+<div id="followup-title" class="cond-title">Seguimientos longitudinales (30d / 6m / 1a)</div>
+<div id="followup-list" class="card-list"></div>
+<form id="followup-form" class="form-grid" autocomplete="off">
+<div>
+<label for="fu-ms">Hito</label>
+<select id="fu-ms"><option value="30d">30 días</option><option value="6m">6 meses</option><option value="1a">1 año</option><option value="otro">Otro</option></select>
+</div>
+<div><label for="fu-date">Fecha</label><input id="fu-date" type="date" required /></div>
+<div>
+<label for="fu-vital">Estado vital</label>
+<select id="fu-vital"><option value="vivo">Vivo</option><option value="fallecido">Fallecido</option><option value="perdido">Perdido</option></select>
+</div>
+<div>
+<label for="fu-nyha">NYHA</label>
+<select id="fu-nyha"><option value="">—</option><option value="1">I</option><option value="2">II</option><option value="3">III</option><option value="4">IV</option></select>
+</div>
+<div class="fu-surg-only">
+<label for="fu-patency">Permeabilidad</label>
+<select id="fu-patency"><option value="">—</option><option value="no_aplica">N/A</option><option value="permeable">Permeable</option><option value="estenosis">Estenosis</option><option value="ocluido">Ocluido</option></select>
+</div>
+<div class="fu-med-only" hidden>
+<label for="fu-clin-status">Estado clínico</label>
+<select id="fu-clin-status"><option value="">—</option><option value="estable">Estable</option><option value="mejoria">Mejoría</option><option value="progresion">Progresión</option><option value="indicacion_quirurgica">Indicación Qx</option></select>
+</div>
+<div class="fu-med-only" hidden>
+<label for="fu-adherence">Adherencia</label>
+<select id="fu-adherence"><option value="">—</option><option value="buena">Buena</option><option value="parcial">Parcial</option><option value="mala">Mala</option><option value="no_aplica">N/A</option></select>
+</div>
+<div class="fu-med-only" hidden>
+<label for="fu-therapy-chg">Cambio terapéutico</label>
+<select id="fu-therapy-chg"><option value="">—</option><option value="sin_cambios">Sin cambios</option><option value="ajuste_dosis">Ajuste dosis</option><option value="cambio_farmaco">Cambio fármaco</option><option value="pase_a_cirugia">Pase a cirugía</option></select>
+</div>
+<div class="fu-med-only" hidden>
+<label for="fu-lvef">FEVI control (%)</label>
+<input id="fu-lvef" type="number" min="5" max="90" />
+</div>
+<label class="chk"><input id="fu-readm" type="checkbox" /> Reingreso hosp.</label>
+<label class="chk fu-surg-only"><input id="fu-reint" type="checkbox" /> Reintervención</label>
+<div class="span-2"><label for="fu-notes">Notas control (cifradas)</label><input id="fu-notes" type="text" /></div>
+<button type="submit" class="btn-secondary span-2">Guardar seguimiento</button>
+</form>
+</div>
+</div>
+</section>
+<section id="view-stats" class="view" hidden>
+<div id="stats-gate-card" class="auth-card" hidden>
+<h2>Estadísticas CV</h2>
+<p class="auth-copy">
+Inicia sesión con tu cuenta clínica para consultar KPIs en tiempo real y exportar datasets <strong>100% anonimizados</strong> (.xlsx / .csv).
+</p>
+<button id="stats-go-login-btn" type="button" class="btn-primary">Iniciar sesión clínica</button>
+</div>
+<div id="stats-content">
+<div class="section-head">
+<h2>Estadísticas CV</h2>
+<button id="refresh-stats-btn" type="button" class="btn-secondary tiny">Actualizar</button>
+</div>
+<div class="filter-grid">
+<select id="stats-branch" aria-label="Rama estadísticas">
+<option value="">Todas</option><option value="cardiac">Cardíaca</option><option value="vascular">Vascular</option>
+</select>
+<select id="stats-mgmt" aria-label="Tipo exportación">
+<option value="">Todos (CV+CM)</option><option value="quirurgico">Solo Quirúrgico (CV-)</option><option value="medico">Solo Médico (CM-)</option>
+</select>
+<input id="stats-from" type="date" aria-label="Desde" />
+<input id="stats-to" type="date" aria-label="Hasta" />
+</div>
+<div class="action-row">
+<button id="export-xlsx-btn" type="button" class="btn-primary">Exportar .xlsx Anonimizado</button>
+<button id="export-zip-btn" type="button" class="btn-secondary">CSV + Diccionario (.zip)</button>
+<button id="export-csv-btn" type="button" class="btn-ghost">Respaldo .csv</button>
+<button id="export-json-btn" type="button" class="btn-ghost">Respaldo .json</button>
+</div>
+<p id="stats-plan-note" class="muted tiny">Exportación 100% libre de nombre, historia, hospital y notas. Solo identificador <code>CV-YYYY-NNNN / CM-YYYY-NNNN</code>.</p>
+<div id="stats-kpis" class="kpi-grid"></div>
+<div id="stats-medical" class="cond-box"></div>
+<div id="stats-complications" class="cond-box"></div>
+<div id="stats-durations" class="cond-box"></div>
+</div>
+</section>
+<section id="view-drugs" class="view">
+<form id="drug-search-form" class="search-bar">
+<input id="drug-query" type="search" placeholder="Buscar fármaco (ej. enalapril, atorvastatina)..." />
+<button type="submit" class="btn-primary">Buscar</button>
+</form>
+<div class="chip-row" aria-label="Filtros cardiológicos rápidos">
+<button type="button" class="chip" data-atc="C09">C09 IECA/ARA-II</button>
+<button type="button" class="chip" data-atc="C07">C07 Betabloqueantes</button>
+<button type="button" class="chip" data-atc="B01A">B01A Antitrombóticos</button>
+<button type="button" class="chip" data-atc="C01B">C01B Antiarrítmicos</button>
+<button type="button" class="chip" data-atc="C10AA">C10AA Estatinas</button>
+</div>
+<div id="drug-status" class="muted small status-line"></div>
+<div id="drug-results" class="card-list"></div>
+<div id="drug-detail" class="detail-panel" hidden></div>
+</section>
+<section id="view-codes" class="view" hidden>
+<form id="code-search-form" class="code-form">
+<div class="select-row">
+<select id="code-system" aria-label="Sistema de codificación">
+<option value="CIE10-DX">CIE-10-ES Diagnósticos</option>
+<option value="CIE10-PCS">CIE-10-ES Procedimientos</option>
+<option value="CIE11">CIE-11 (OMS)</option>
+<option value="LOINC">LOINC Laboratorio</option>
+</select>
+<select id="loinc-region" aria-label="Región LOINC" hidden>
+<option value="es">ES (España)</option>
+<option value="ar">AR (Argentina)</option>
+<option value="mx">MX (México)</option>
+</select>
+</div>
+<div class="search-bar">
+<input id="code-query" type="search" placeholder="Ej. insuficiencia cardiaca, troponina..." />
+<button type="submit" class="btn-primary">Buscar</button>
+</div>
+</form>
+<div id="code-status" class="muted small status-line"></div>
+<div id="code-results" class="card-list"></div>
+</section>
+<section id="view-favs" class="view" hidden>
+<div class="section-head">
+<h2>Favoritos locales</h2>
+<button id="clear-favs-btn" type="button" class="btn-ghost tiny">Vaciar</button>
+</div>
+<div id="fav-list" class="card-list"></div>
+<div class="section-head spaced">
+<h2>Recientes</h2>
+<button id="clear-recent-btn" type="button" class="btn-ghost tiny">Limpiar</button>
+</div>
+<div id="recent-list" class="card-list"></div>
+<p class="muted tiny local-note">Solo se guardan identificadores públicos (nregistro/código) en este dispositivo.</p>
+</section>
+</main>
+<nav id="bottom-nav" class="bottom-nav nav-5" aria-label="Navegación principal">
+<button type="button" class="nav-btn" data-tab="registry">Registro</button>
+<button type="button" class="nav-btn" data-tab="stats">Stats</button>
+<button type="button" class="nav-btn active" data-tab="drugs">Fármacos</button>
+<button type="button" class="nav-btn" data-tab="codes">Códigos</button>
+<button type="button" class="nav-btn" data-tab="favs">Favoritos</button>
+</nav>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="/cardioasist/clinical.js?v=10" defer></script>
+<script src="/cardioasist/app.js?v=8" defer></script>
 </body>
 </html>

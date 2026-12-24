@@ -46,6 +46,9 @@ CASE_MUTABLE_COLUMNS = (
     "rutherford_grade",
     "fontaine_stage",
     "preop_abi",
+    "management_type",
+    "evaluation_date",
+    "management_plan",
     "surgery_date",
     "primary_proc_code",
     "primary_proc_label",
@@ -87,6 +90,7 @@ _EXPORT_CASE_SQL_COLUMNS = (
     "comorb_ckd, preop_creatinine_mg_dl, comorb_copd, comorb_afib, comorb_prior_stroke, "
     "comorb_prior_cv_surgery, lvef_pct, nyha_class, euroscore2_pct, ccs_angina_class, "
     "preop_critical_state, vascular_territory, rutherford_grade, fontaine_stage, preop_abi, "
+    "management_type, evaluation_date, management_plan, "
     "surgery_date, primary_proc_code, primary_proc_label, associated_procs, approach, "
     "surgery_duration_min, cpb_time_min, cross_clamp_time_min, devices_json, "
     "estimated_blood_loss_ml, rbc_units, ffp_units, platelet_units, "
@@ -630,18 +634,19 @@ class CardioAsistRepository:
     # ------------------------------------------------------------------
     # Generador atómico CV-YYYY-NNNN + CRUD de casos
     # ------------------------------------------------------------------
-    async def reserve_next_case_code(self, year: int) -> str:
+    async def reserve_next_case_code(self, year: int, prefix: str = "CV") -> str:
+        prefix = "CM" if str(prefix).upper() == "CM" else "CV"
         sql = text(
-            "INSERT INTO public.cardioasist_case_counters (case_year, last_seq) "
-            "VALUES (:y, 1) "
-            "ON CONFLICT (case_year) DO UPDATE "
+            "INSERT INTO public.cardioasist_case_counters (prefix, case_year, last_seq) "
+            "VALUES (:p, :y, 1) "
+            "ON CONFLICT (prefix, case_year) DO UPDATE "
             "SET last_seq = public.cardioasist_case_counters.last_seq + 1 "
             "RETURNING last_seq"
         )
         async with self._session_factory() as session:
-            seq = int((await session.execute(sql, {"y": int(year)})).scalar_one())
+            seq = int((await session.execute(sql, {"p": prefix, "y": int(year)})).scalar_one())
             await session.commit()
-        return f"CV-{int(year):04d}-{seq:04d}"
+        return f"{prefix}-{int(year):04d}-{seq:04d}"
 
     async def create_case(
         self,
@@ -697,6 +702,7 @@ class CardioAsistRepository:
         branch: str | None = None,
         priority: str | None = None,
         status: str | None = None,
+        management_type: str | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
         mrn_blind_idx: str | None = None,
@@ -720,11 +726,14 @@ class CardioAsistRepository:
         if status:
             clauses.append("record_status = :status")
             params["status"] = status
+        if management_type:
+            clauses.append("management_type = :management_type")
+            params["management_type"] = management_type
         if date_from:
-            clauses.append("surgery_date >= :date_from")
+            clauses.append("COALESCE(surgery_date, evaluation_date) >= :date_from")
             params["date_from"] = date_from
         if date_to:
-            clauses.append("surgery_date <= :date_to")
+            clauses.append("COALESCE(surgery_date, evaluation_date) <= :date_to")
             params["date_to"] = date_to
         if mrn_blind_idx:
             clauses.append("phi_mrn_blind_idx = :mrn_blind_idx")
@@ -733,7 +742,7 @@ class CardioAsistRepository:
         sql = text(
             "SELECT * FROM public.cardioasist_cases "
             f"WHERE {' AND '.join(clauses)} "
-            "ORDER BY surgery_date DESC, id DESC "
+            "ORDER BY COALESCE(surgery_date, evaluation_date) DESC, id DESC "
             "LIMIT :limit OFFSET :offset"
         )
         async with self._session_factory() as session:
@@ -839,7 +848,7 @@ class CardioAsistRepository:
             "extra_data": json.dumps(extra_data or {}, ensure_ascii=False),
         }
         async with self._session_factory() as session:
-            if milestone in {"30d", "6m", "1a"}:
+            if milestone in {"30d", "1m", "3m", "6m", "1a"}:
                 sql = text(
                     "INSERT INTO public.cardioasist_followups "
                     "(case_id, milestone, followup_date, vital_status, nyha_class, "
@@ -848,7 +857,8 @@ class CardioAsistRepository:
                     "VALUES (:case_id, :milestone, :followup_date, :vital_status, :nyha_class, "
                     ":rutherford_grade, :graft_patency, :readmission, :reintervention, "
                     ":phi_notes_enc, CAST(:extra_data AS jsonb)) "
-                    "ON CONFLICT (case_id, milestone) WHERE milestone IN ('30d', '6m', '1a') "
+                    "ON CONFLICT (case_id, milestone) "
+                    "WHERE milestone IN ('30d', '1m', '3m', '6m', '1a') "
                     "DO UPDATE SET "
                     "followup_date = EXCLUDED.followup_date, "
                     "vital_status = EXCLUDED.vital_status, "
@@ -881,7 +891,8 @@ class CardioAsistRepository:
                 await session.execute(
                     text(
                         "UPDATE public.cardioasist_cases "
-                        "SET mortality_30d = :m, updated_at = now() WHERE id = :cid"
+                        "SET mortality_30d = :m, updated_at = now() "
+                        "WHERE id = :cid AND management_type = 'quirurgico'"
                     ),
                     {"m": mort_flag, "cid": int(case_id)},
                 )
@@ -908,16 +919,31 @@ class CardioAsistRepository:
             clauses.append("branch = :branch")
             params["branch"] = branch
         if date_from:
-            clauses.append("surgery_date >= :date_from")
+            clauses.append("COALESCE(surgery_date, evaluation_date) >= :date_from")
             params["date_from"] = date_from
         if date_to:
-            clauses.append("surgery_date <= :date_to")
+            clauses.append("COALESCE(surgery_date, evaluation_date) <= :date_to")
             params["date_to"] = date_to
-        where_sql = " AND ".join(clauses)
+        where_all_sql = " AND ".join(clauses)
+        where_sql = " AND ".join([*clauses, "management_type = 'quirurgico'"])
 
+        sql_medical = text(
+            "SELECT COUNT(*)::int AS medical_cases, "
+            "COUNT(*) FILTER (WHERE branch = 'cardiac')::int AS med_cardiac, "
+            "COUNT(*) FILTER (WHERE branch = 'vascular')::int AS med_vascular, "
+            "COUNT(*) FILTER (WHERE management_plan = 'tratamiento_medico')::int AS plan_medico, "
+            "COUNT(*) FILTER (WHERE management_plan = 'vigilancia')::int AS plan_vigilancia, "
+            "COUNT(*) FILTER (WHERE management_plan = 'derivacion')::int AS plan_derivacion, "
+            "COUNT(*) FILTER (WHERE management_plan = 'pendiente_decision')::int "
+            "AS plan_pendiente, "
+            "COUNT(*) FILTER (WHERE management_plan IS NULL)::int AS plan_sin_definir "
+            f"FROM public.cardioasist_cases WHERE {where_all_sql} AND management_type = 'medico'"
+        )
         sql_summary = text(
             f"SELECT "
             f"COUNT(*)::int AS total_cases, "
+            f"COUNT(*) FILTER (WHERE evaluation_date IS NOT NULL OR case_code LIKE 'CM-%')::int "
+            f"AS converted_cases, "
             f"COUNT(*) FILTER (WHERE branch = 'cardiac')::int AS cardiac_cases, "
             f"COUNT(*) FILTER (WHERE branch = 'vascular')::int AS vascular_cases, "
             f"COUNT(*) FILTER (WHERE priority = 'electiva')::int AS electiva_cases, "
@@ -968,7 +994,8 @@ class CardioAsistRepository:
             f"FROM public.cardioasist_cases WHERE {where_sql}"
         )
         sql_monthly = text(
-            f"SELECT to_char(date_trunc('month', surgery_date), 'YYYY-MM') AS ym, "
+            f"SELECT to_char(date_trunc('month', COALESCE(surgery_date, evaluation_date)), "
+            f"'YYYY-MM') AS ym, "
             f"COUNT(*)::int AS total, "
             f"COUNT(*) FILTER (WHERE branch = 'cardiac')::int AS cardiac, "
             f"COUNT(*) FILTER (WHERE branch = 'vascular')::int AS vascular "
@@ -978,6 +1005,7 @@ class CardioAsistRepository:
         async with self._session_factory() as session:
             srow = (await session.execute(sql_summary, params)).first()
             mrows = (await session.execute(sql_monthly, params)).all()
+            medrow = (await session.execute(sql_medical, params)).first()
 
         s = _row_to_dict(srow) if srow else {}
         total = int(s.get("total_cases") or 0)
@@ -1002,8 +1030,25 @@ class CardioAsistRepository:
             else None
         )
 
+        med = _row_to_dict(medrow) if medrow else {}
+        medical_cases = int(med.get("medical_cases") or 0)
+
         return {
             "total_cases": total,
+            "medical_cases": medical_cases,
+            "registry_total": total + medical_cases,
+            "medical_by_plan": {
+                "tratamiento_medico": int(med.get("plan_medico") or 0),
+                "vigilancia": int(med.get("plan_vigilancia") or 0),
+                "derivacion": int(med.get("plan_derivacion") or 0),
+                "pendiente_decision": int(med.get("plan_pendiente") or 0),
+                "sin_definir": int(med.get("plan_sin_definir") or 0),
+            },
+            "medical_by_branch": {
+                "cardiac": int(med.get("med_cardiac") or 0),
+                "vascular": int(med.get("med_vascular") or 0),
+            },
+            "converted_to_surgery": int(s.get("converted_cases") or 0),
             "by_branch": {
                 "cardiac": int(s.get("cardiac_cases") or 0),
                 "vascular": int(s.get("vascular_cases") or 0),
@@ -1067,6 +1112,7 @@ class CardioAsistRepository:
         *,
         owner_user_id: int | None = None,
         branch: str | None = None,
+        management_type: str | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
     ) -> list[dict[str, Any]]:
@@ -1078,17 +1124,20 @@ class CardioAsistRepository:
         if branch:
             clauses.append("branch = :branch")
             params["branch"] = branch
+        if management_type:
+            clauses.append("management_type = :management_type")
+            params["management_type"] = management_type
         if date_from:
-            clauses.append("surgery_date >= :date_from")
+            clauses.append("COALESCE(surgery_date, evaluation_date) >= :date_from")
             params["date_from"] = date_from
         if date_to:
-            clauses.append("surgery_date <= :date_to")
+            clauses.append("COALESCE(surgery_date, evaluation_date) <= :date_to")
             params["date_to"] = date_to
 
         sql = text(
             f"SELECT {_EXPORT_CASE_SQL_COLUMNS} "
             f"FROM public.cardioasist_cases WHERE {' AND '.join(clauses)} "
-            "ORDER BY surgery_date ASC, case_code ASC"
+            "ORDER BY COALESCE(surgery_date, evaluation_date) ASC, case_code ASC"
         )
         async with self._session_factory() as session:
             rows = (await session.execute(sql, params)).all()
@@ -1099,6 +1148,7 @@ class CardioAsistRepository:
         *,
         owner_user_id: int | None = None,
         branch: str | None = None,
+        management_type: str | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
     ) -> list[dict[str, Any]]:
@@ -1110,16 +1160,25 @@ class CardioAsistRepository:
         if branch:
             clauses.append("c.branch = :branch")
             params["branch"] = branch
+        if management_type:
+            clauses.append("c.management_type = :management_type")
+            params["management_type"] = management_type
         if date_from:
-            clauses.append("c.surgery_date >= :date_from")
+            clauses.append("COALESCE(c.surgery_date, c.evaluation_date) >= :date_from")
             params["date_from"] = date_from
         if date_to:
-            clauses.append("c.surgery_date <= :date_to")
+            clauses.append("COALESCE(c.surgery_date, c.evaluation_date) <= :date_to")
             params["date_to"] = date_to
 
         sql = text(
             "SELECT c.case_code, f.milestone, "
-            "(f.followup_date - c.surgery_date)::int AS days_since_surgery, "
+            "(f.followup_date - COALESCE(c.surgery_date, c.evaluation_date))::int "
+            "AS days_since_surgery, "
+            "c.management_type, "
+            "f.extra_data->>'lvef_pct' AS fu_lvef_pct, "
+            "f.extra_data->>'clinical_status' AS fu_clinical_status, "
+            "f.extra_data->>'therapy_adherence' AS fu_therapy_adherence, "
+            "f.extra_data->>'therapy_change' AS fu_therapy_change, "
             "f.vital_status, f.nyha_class, f.rutherford_grade, f.graft_patency, "
             "f.readmission, f.reintervention "
             "FROM public.cardioasist_followups f "

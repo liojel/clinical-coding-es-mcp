@@ -45,7 +45,7 @@ class FakeCardioAsistRepo:
         self._user_seq = 1
         self._case_seq = 1
         self._fu_seq = 1
-        self._counters: dict[int, int] = {}
+        self._counters: dict[tuple[str, int], int] = {}
 
     def seed_user(
         self,
@@ -312,10 +312,12 @@ class FakeCardioAsistRepo:
         if user_id in self.users:
             self.users[user_id]["last_login_at"] = datetime.now(UTC).isoformat()
 
-    async def reserve_next_case_code(self, year: int) -> str:
-        n = self._counters.get(int(year), 0) + 1
-        self._counters[int(year)] = n
-        return f"CV-{int(year):04d}-{n:04d}"
+    async def reserve_next_case_code(self, year: int, prefix: str = "CV") -> str:
+        prefix = "CM" if str(prefix).upper() == "CM" else "CV"
+        key = (prefix, int(year))
+        n = self._counters.get(key, 0) + 1
+        self._counters[key] = n
+        return f"{prefix}-{int(year):04d}-{n:04d}"
 
     async def create_case(
         self, *, case_code: str, owner_user_id: int, data: dict[str, Any]
@@ -326,13 +328,16 @@ class FakeCardioAsistRepo:
         w, h = data.get("weight_kg"), data.get("height_cm")
         if w and h and h > 0:
             bmi = round(float(w) / ((float(h) / 100.0) ** 2), 1)
-        sdate = data["surgery_date"]
+        sdate = data.get("surgery_date")
+        edate = data.get("evaluation_date")
         row = {
             **data,
             "id": cid,
             "case_code": case_code,
             "owner_user_id": owner_user_id,
+            "management_type": data.get("management_type") or "quirurgico",
             "surgery_date": sdate.isoformat() if isinstance(sdate, date) else sdate,
+            "evaluation_date": edate.isoformat() if isinstance(edate, date) else edate,
             "bmi": bmi,
             "deleted_at": None,
         }
@@ -356,6 +361,7 @@ class FakeCardioAsistRepo:
         branch: str | None = None,
         priority: str | None = None,
         status: str | None = None,
+        management_type: str | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
         mrn_blind_idx: str | None = None,
@@ -374,11 +380,14 @@ class FakeCardioAsistRepo:
                 continue
             if status and row["record_status"] != status:
                 continue
+            if management_type and row.get("management_type", "quirurgico") != management_type:
+                continue
             if mrn_blind_idx and row.get("phi_mrn_blind_idx") != mrn_blind_idx:
                 continue
-            if date_from and row["surgery_date"] < date_from.isoformat():
+            idx_date = row.get("surgery_date") or row.get("evaluation_date") or ""
+            if date_from and idx_date < date_from.isoformat():
                 continue
-            if date_to and row["surgery_date"] > date_to.isoformat():
+            if date_to and idx_date > date_to.isoformat():
                 continue
             out.append(dict(row))
         return out[offset : offset + limit]
@@ -425,7 +434,7 @@ class FakeCardioAsistRepo:
         for f in self.followups:
             if (
                 f["case_id"] == case_id
-                and milestone in {"30d", "6m", "1a"}
+                and milestone in {"30d", "1m", "3m", "6m", "1a"}
                 and f["milestone"] == milestone
             ):
                 f.update(
@@ -463,7 +472,7 @@ class FakeCardioAsistRepo:
 
         if milestone == "30d" and vital_status in {"vivo", "fallecido"}:
             for c in self.cases.values():
-                if c["id"] == case_id:
+                if c["id"] == case_id and c.get("management_type", "quirurgico") == "quirurgico":
                     c["mortality_30d"] = vital_status == "fallecido"
         return dict(target)
 
@@ -475,14 +484,22 @@ class FakeCardioAsistRepo:
         date_from: date | None = None,
         date_to: date | None = None,
     ) -> dict[str, Any]:
-        rows = await self.list_cases(
+        all_rows = await self.list_cases(
             owner_user_id=owner_user_id, branch=branch, date_from=date_from, date_to=date_to
         )
+        rows = [r for r in all_rows if r.get("management_type", "quirurgico") == "quirurgico"]
+        med_rows = [r for r in all_rows if r.get("management_type") == "medico"]
         total = len(rows)
         card = [r for r in rows if r["branch"] == "cardiac"]
         vasc = [r for r in rows if r["branch"] == "vascular"]
         mort_eval = [r for r in rows if r.get("mortality_30d") is not None]
         mort_obs = [r for r in mort_eval if r.get("mortality_30d") is True]
+        converted = sum(
+            1
+            for r in rows
+            if r.get("evaluation_date") is not None
+            or str(r.get("case_code") or "").startswith("CM-")
+        )
         es_vals = [r["euroscore2_pct"] for r in card if r.get("euroscore2_pct") is not None]
         oe_eval = [
             r
@@ -515,6 +532,24 @@ class FakeCardioAsistRepo:
 
         return {
             "total_cases": total,
+            "medical_cases": len(med_rows),
+            "registry_total": total + len(med_rows),
+            "medical_by_plan": {
+                "tratamiento_medico": sum(
+                    1 for r in med_rows if r.get("management_plan") == "tratamiento_medico"
+                ),
+                "vigilancia": sum(1 for r in med_rows if r.get("management_plan") == "vigilancia"),
+                "derivacion": sum(1 for r in med_rows if r.get("management_plan") == "derivacion"),
+                "pendiente_decision": sum(
+                    1 for r in med_rows if r.get("management_plan") == "pendiente_decision"
+                ),
+                "sin_definir": sum(1 for r in med_rows if not r.get("management_plan")),
+            },
+            "medical_by_branch": {
+                "cardiac": sum(1 for r in med_rows if r["branch"] == "cardiac"),
+                "vascular": sum(1 for r in med_rows if r["branch"] == "vascular"),
+            },
+            "converted_to_surgery": converted,
             "by_branch": {"cardiac": len(card), "vascular": len(vasc)},
             "by_priority": {
                 "electiva": sum(1 for r in rows if r["priority"] == "electiva"),
@@ -558,12 +593,17 @@ class FakeCardioAsistRepo:
         *,
         owner_user_id: int | None = None,
         branch: str | None = None,
+        management_type: str | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
     ) -> list[dict[str, Any]]:
         allowed_cols = [c.strip() for c in _EXPORT_CASE_SQL_COLUMNS.split(",")]
         rows = await self.list_cases(
-            owner_user_id=owner_user_id, branch=branch, date_from=date_from, date_to=date_to
+            owner_user_id=owner_user_id,
+            branch=branch,
+            management_type=management_type,
+            date_from=date_from,
+            date_to=date_to,
         )
         return [{c: r.get(c) for c in allowed_cols} for r in rows]
 
@@ -572,13 +612,18 @@ class FakeCardioAsistRepo:
         *,
         owner_user_id: int | None = None,
         branch: str | None = None,
+        management_type: str | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
     ) -> list[dict[str, Any]]:
         valid_cases = {
             r["id"]: r
             for r in await self.list_cases(
-                owner_user_id=owner_user_id, branch=branch, date_from=date_from, date_to=date_to
+                owner_user_id=owner_user_id,
+                branch=branch,
+                management_type=management_type,
+                date_from=date_from,
+                date_to=date_to,
             )
         }
         out = []
@@ -586,14 +631,19 @@ class FakeCardioAsistRepo:
             c = valid_cases.get(f["case_id"])
             if not c:
                 continue
-            delta = (
-                date.fromisoformat(f["followup_date"]) - date.fromisoformat(c["surgery_date"])
-            ).days
+            ref_date = c.get("surgery_date") or c["evaluation_date"]
+            delta = (date.fromisoformat(f["followup_date"]) - date.fromisoformat(ref_date)).days
+            ed = f.get("extra_data") or {}
             out.append(
                 {
                     "case_code": c["case_code"],
                     "milestone": f["milestone"],
                     "days_since_surgery": delta,
+                    "management_type": c.get("management_type", "quirurgico"),
+                    "fu_lvef_pct": ed.get("lvef_pct"),
+                    "fu_clinical_status": ed.get("clinical_status"),
+                    "fu_therapy_adherence": ed.get("therapy_adherence"),
+                    "fu_therapy_change": ed.get("therapy_change"),
                     "vital_status": f["vital_status"],
                     "nyha_class": f["nyha_class"],
                     "rutherford_grade": f["rutherford_grade"],
