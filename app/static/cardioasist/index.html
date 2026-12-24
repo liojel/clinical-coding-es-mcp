@@ -270,14 +270,15 @@
                   <select id="f-priority"><option value="electiva">Electiva</option><option value="urgencia">Urgencia</option><option value="emergencia">Emergencia</option></select>
                 </div>
                 <div class="span-2">
-                  <label for="dx-search">Buscar diagnóstico CIE-10-DX</label>
+                  <label for="dx-search">Buscar diagnóstico</label>
                   <div class="search-bar">
+                    <select id="f-dx-system" aria-label="Sistema de codificación"><option value="CIE11">CIE-11</option><option value="CIE10-DX">CIE-10</option></select>
                     <input id="dx-search" type="search" placeholder="Ej. estenosis aórtica, aneurisma..." />
                     <button id="dx-search-btn" type="button" class="btn-secondary">Buscar</button>
                   </div>
                   <div id="dx-suggestions" class="suggest-list"></div>
                 </div>
-                <div><label for="f-dx-code">Código CIE-10-DX *</label><input id="f-dx-code" type="text" required /></div>
+                <div><label for="f-dx-code">Código diagnóstico *</label><input id="f-dx-code" type="text" required /></div>
                 <div><label for="f-dx-label">Diagnóstico principal *</label><input id="f-dx-label" type="text" required /></div>
                 <div><label for="f-lvef">FEVI (%)</label><input id="f-lvef" type="number" min="5" max="90" /></div>
                 <div>
@@ -538,7 +539,7 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/cardioasist/clinical.js?v=8" defer></script>
+  <script src="/cardioasist/clinical.js?v=9" defer></script>
   <script src="/cardioasist/app.js?v=8" defer></script>
 </body>
 </html>

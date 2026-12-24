@@ -96,12 +96,21 @@ CORE_VARIABLE_DICTIONARY: list[dict[str, str]] = [
         "origen": "core",
     },
     {
+        "variable": "primary_dx_system",
+        "etiqueta": "Sistema de codificación del diagnóstico principal",
+        "pestana": "2_preoperatorio",
+        "tipo": "categorica",
+        "unidad": "-",
+        "codificacion_valores": "CIE10-DX=CIE-10-ES; CIE11=CIE-11 OMS",
+        "origen": "core",
+    },
+    {
         "variable": "primary_dx_code",
-        "etiqueta": "Diagnóstico principal (CIE-10-DX)",
+        "etiqueta": "Diagnóstico principal (código CIE-10-DX o CIE-11)",
         "pestana": "2_preoperatorio",
         "tipo": "codigo",
         "unidad": "-",
-        "codificacion_valores": "CIE-10-ES DX",
+        "codificacion_valores": "Según primary_dx_system",
         "origen": "core",
     },
     {

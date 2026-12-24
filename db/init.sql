@@ -340,6 +340,8 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_cases (
     priority                   text NOT NULL CHECK (priority IN ('electiva', 'urgencia', 'emergencia')),
     primary_dx_code            text NOT NULL,
     primary_dx_label           text NOT NULL,
+    primary_dx_system          text NOT NULL DEFAULT 'CIE10-DX'
+        CONSTRAINT chk_ca_cases_dx_system CHECK (primary_dx_system IN ('CIE10-DX', 'CIE11')),
     secondary_dx_codes         jsonb NOT NULL DEFAULT '[]'::jsonb,
     comorb_hta                 boolean NOT NULL DEFAULT false,
     comorb_dm                  boolean NOT NULL DEFAULT false,

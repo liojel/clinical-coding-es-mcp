@@ -119,7 +119,16 @@ class Cie10Repository:
                     CAST(:raw_query AS text) AS q_raw,
                     CAST(:compact_query AS text) AS q_compact,
                     lower(public.f_unaccent(CAST(:raw_query AS text))) AS q_norm,
-                    websearch_to_tsquery('public.es_unaccent', CAST(:raw_query AS text)) AS q_ts
+                    websearch_to_tsquery('public.es_unaccent', CAST(:raw_query AS text)) AS q_ts,
+                    ARRAY(
+                        SELECT left(t, GREATEST(3, LEAST(6, char_length(t) - 3)))
+                        FROM unnest(regexp_split_to_array(
+                            trim(regexp_replace(
+                                lower(public.f_unaccent(CAST(:raw_query AS text))),
+                                '[^a-z0-9]+', ' ', 'g')),
+                            '[ ]+')) AS t
+                        WHERE char_length(t) >= 4
+                    ) AS q_prefixes
             ),
             scored AS (
                 SELECT
@@ -143,6 +152,12 @@ class Cie10Repository:
                         END
                         + (0.60 * ts_rank_cd(c.search_tsv, p.q_ts))
                         + (0.40 * similarity(c.search_text_norm, p.q_norm))
+                        + (0.50 * COALESCE((
+                            SELECT count(*) FILTER (
+                                WHERE c.search_text_norm ~ ('(^|[^a-z0-9])' || w.pfx)
+                            )::float8 / NULLIF(count(*), 0)
+                            FROM unnest(p.q_prefixes) AS w(pfx)
+                        ), 0))
                     )::float8 AS score
                 FROM public.cie10_codes c
                 CROSS JOIN params p

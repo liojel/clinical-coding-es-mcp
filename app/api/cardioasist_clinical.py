@@ -146,6 +146,7 @@ class CaseCreateRequest(BaseModel):
     priority: Literal["electiva", "urgencia", "emergencia"]
     primary_dx_code: str = Field(..., min_length=1, max_length=32)
     primary_dx_label: str = Field(..., min_length=1, max_length=260)
+    primary_dx_system: Literal["CIE10-DX", "CIE11"] = "CIE10-DX"
     secondary_dx_codes: list[CodeItem] = Field(default_factory=list, max_length=20)
     comorb_hta: bool = False
     comorb_dm: bool = False
@@ -225,6 +226,7 @@ class CaseUpdateRequest(BaseModel):
     priority: Literal["electiva", "urgencia", "emergencia"] | None = None
     primary_dx_code: str | None = Field(default=None, min_length=1, max_length=32)
     primary_dx_label: str | None = Field(default=None, min_length=1, max_length=260)
+    primary_dx_system: Literal["CIE10-DX", "CIE11"] | None = None
     secondary_dx_codes: list[CodeItem] | None = Field(default=None, max_length=20)
     comorb_hta: bool | None = None
     comorb_dm: bool | None = None
@@ -1292,12 +1294,19 @@ async def clinical_cie10_search(
     request: Request,
     query: str = Query(..., min_length=1, max_length=120),
     code_type: Literal["diagnostico", "procedimiento"] = Query(default="diagnostico"),
+    system: Literal["CIE10-DX", "CIE11"] = Query(default="CIE10-DX"),
     billable_only: bool = Query(default=False),
     limit: int = Query(default=8, ge=1, le=20),
     user: dict[str, Any] = Depends(require_clinical_auth),
 ) -> JSONResponse:
     del user  # solo autenticación clínica
     coding_service = request.app.state.coding_service
+    if system == "CIE11" and code_type == "diagnostico":
+        res11 = await coding_service.search_cie11(query=query, limit=min(limit * 3, 30))
+        data = res11.model_dump() if hasattr(res11, "model_dump") else res11
+        items = [it for it in (data.get("results") or []) if it.get("code")][:limit]
+        data["results"], data["total"] = items, len(items)
+        return JSONResponse(status_code=200, content=data, headers=CLINICAL_HEADERS)
     result = await coding_service.search_cie10(
         query=query,
         type=code_type,

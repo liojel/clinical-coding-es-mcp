@@ -24,6 +24,7 @@ CASE_MUTABLE_COLUMNS = (
     "priority",
     "primary_dx_code",
     "primary_dx_label",
+    "primary_dx_system",
     "secondary_dx_codes",
     "comorb_hta",
     "comorb_dm",
@@ -81,7 +82,7 @@ JSONB_CASE_COLUMNS = frozenset(
 # Columnas estrictamente no-PHI para exportación científica
 _EXPORT_CASE_SQL_COLUMNS = (
     "case_code, record_status, age_years, sex, weight_kg, height_cm, bmi, "
-    "branch, priority, primary_dx_code, primary_dx_label, secondary_dx_codes, "
+    "branch, priority, primary_dx_system, primary_dx_code, primary_dx_label, secondary_dx_codes, "
     "comorb_hta, comorb_dm, comorb_dm_insulin, comorb_dyslipidemia, comorb_smoking, "
     "comorb_ckd, preop_creatinine_mg_dl, comorb_copd, comorb_afib, comorb_prior_stroke, "
     "comorb_prior_cv_surgery, lvef_pct, nyha_class, euroscore2_pct, ccs_angina_class, "

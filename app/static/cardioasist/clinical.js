@@ -224,14 +224,14 @@
     return data;
   }
 
-  async function searchCie(query, codeType, targetId, codeId, labelId) {
+  async function searchCie(query, codeType, targetId, codeId, labelId, system) {
     const box = $(targetId);
     box.replaceChildren();
     if (!query.trim()) return;
     try {
       const q = encodeURIComponent(query.trim());
       const data = await clinFetch(
-        `/v1/cardioasist/cie10/search?query=${q}&code_type=${codeType}&limit=6`
+        `/v1/cardioasist/cie10/search?query=${q}&code_type=${codeType}&limit=6&system=${system || "CIE10-DX"}`
       );
       const items = data.results || [];
       if (!items.length) {
@@ -288,6 +288,7 @@
     $("f-branch").value = c.branch || "cardiac";
     $("f-priority").value = c.priority || "electiva";
     $("f-dx-code").value = c.primary_dx_code || "";
+    $("f-dx-system").value = c.primary_dx_system || "CIE10-DX";
     $("f-dx-label").value = c.primary_dx_label || "";
     $("f-lvef").value = c.lvef_pct ?? "";
     $("f-nyha").value = c.nyha_class ?? "";
@@ -378,6 +379,7 @@
       branch: $("f-branch").value,
       priority: $("f-priority").value,
       primary_dx_code: $("f-dx-code").value.trim(),
+      primary_dx_system: $("f-dx-system").value,
       primary_dx_label: $("f-dx-label").value.trim(),
       comorb_hta: $("c-hta").checked,
       comorb_dm: $("c-dm").checked,
@@ -702,7 +704,7 @@
     loadCases();
   });
   $("dx-search-btn").addEventListener("click", () =>
-    searchCie($("dx-search").value, "diagnostico", "dx-suggestions", "f-dx-code", "f-dx-label")
+    searchCie($("dx-search").value, "diagnostico", "dx-suggestions", "f-dx-code", "f-dx-label", $("f-dx-system").value)
   );
   $("pcs-search-btn").addEventListener("click", () =>
     searchCie($("pcs-search").value, "procedimiento", "pcs-suggestions", "f-proc-code", "f-proc-label")
