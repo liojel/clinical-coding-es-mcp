@@ -1304,7 +1304,11 @@ async def clinical_cie10_search(
     if system == "CIE11" and code_type == "diagnostico":
         res11 = await coding_service.search_cie11(query=query, limit=min(limit * 3, 30))
         data = res11.model_dump() if hasattr(res11, "model_dump") else res11
-        items = [it for it in (data.get("results") or []) if it.get("code")][:limit]
+        items = [
+            it
+            for it in (data.get("results") or [])
+            if it.get("code") and "&" not in it["code"] and "/" not in it["code"]
+        ][:limit]
         data["results"], data["total"] = items, len(items)
         return JSONResponse(status_code=200, content=data, headers=CLINICAL_HEADERS)
     result = await coding_service.search_cie10(
