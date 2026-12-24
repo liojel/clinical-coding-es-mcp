@@ -147,6 +147,7 @@
     $("kpi-hits-sub").textContent = `${fmtInt(totals.cache_hits)} cache hits`;
     $("kpi-hit-rate").textContent = fmtPct(totals.cache_hit_rate);
     $("kpi-latency").textContent = fmtMs(totals.avg_latency_ms);
+    $("kpi-402").textContent = fmtInt(totals.payment_challenges_402);
     $("kpi-4xx").textContent = fmtInt(totals.errors_4xx);
     $("kpi-5xx").textContent = fmtInt(totals.errors_5xx);
 
@@ -167,7 +168,10 @@
         track.appendChild(fill);
         row.appendChild(track);
         const errCount = Number(d.errors_4xx || 0) + Number(d.errors_5xx || 0);
-        row.appendChild(el("span", "bar-meta", `${fmtInt(d.requests)} req · ${errCount} err`));
+        const c402 = Number(d.payment_challenges_402 || 0);
+        row.appendChild(
+          el("span", "bar-meta", `${fmtInt(d.requests)} req · ${errCount} err${c402 ? ` · ${fmtInt(c402)} 402` : ""}`),
+        );
         barsEl.appendChild(row);
       }
     }
@@ -183,11 +187,12 @@
         const card = el("article", "channel-card");
         card.appendChild(el("span", "channel-name", ch.channel || "public"));
         card.appendChild(el("strong", "", `${fmtInt(ch.requests)} req`));
+        const c402 = Number(ch.payment_challenges_402 || 0);
         card.appendChild(
           el(
             "span",
             "muted",
-            `Hit ${fmtPct(ch.cache_hit_rate)} · ${fmtMs(ch.avg_latency_ms)} · ${fmtInt(ch.errors_4xx)}/${fmtInt(ch.errors_5xx)}`,
+            `Hit ${fmtPct(ch.cache_hit_rate)} · ${fmtMs(ch.avg_latency_ms)} · ${fmtInt(ch.errors_4xx)}/${fmtInt(ch.errors_5xx)}${c402 ? ` · ${fmtInt(c402)} 402` : ""}`,
           ),
         );
         chEl.appendChild(card);
@@ -225,7 +230,7 @@
         tr.appendChild(tdQuota);
         const rate = c.requests ? Number(c.cache_hits || 0) / Number(c.requests) : 0;
         tr.appendChild(el("td", "mono", fmtPct(rate)));
-        tr.appendChild(el("td", "mono", `${fmtInt(c.errors_4xx)} / ${fmtInt(c.errors_5xx)}`));
+        tr.appendChild(el("td", "mono", `${fmtInt(c.payment_challenges_402)} · ${fmtInt(c.errors_4xx)}/${fmtInt(c.errors_5xx)}`));
         tr.appendChild(el("td", "mono", fmtMs(c.avg_latency_ms)));
         clBody.appendChild(tr);
       }
@@ -238,7 +243,7 @@
     if (!endpoints.length) {
       const tr = el("tr");
       const td = el("td", "empty-cell", "Sin tráfico por endpoint en esta ventana.");
-      td.colSpan = 6;
+      td.colSpan = 7;
       tr.appendChild(td);
       epBody.appendChild(tr);
     } else {
@@ -248,6 +253,7 @@
         tr.appendChild(el("td", "mono", fmtInt(ep.requests)));
         tr.appendChild(el("td", "mono", fmtInt(ep.cache_hits)));
         tr.appendChild(el("td", "mono", fmtMs(ep.avg_latency_ms)));
+        tr.appendChild(el("td", "mono", fmtInt(ep.payment_challenges_402)));
         tr.appendChild(el("td", "mono", fmtInt(ep.errors_4xx)));
         tr.appendChild(el("td", "mono", fmtInt(ep.errors_5xx)));
         epBody.appendChild(tr);

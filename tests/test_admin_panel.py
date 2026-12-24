@@ -217,6 +217,7 @@ class FakeAdminUsageRepo:
                 "cache_hits": 60,
                 "cache_hit_rate": 0.6,
                 "errors": 5,
+                "payment_challenges_402": 18,
                 "errors_4xx": 4,
                 "errors_5xx": 1,
                 "avg_latency_ms": 42.3,
@@ -227,6 +228,7 @@ class FakeAdminUsageRepo:
                     "requests": 30,
                     "cache_hits": 0,
                     "errors": 0,
+                    "payment_challenges_402": 18,
                     "errors_4xx": 0,
                     "errors_5xx": 0,
                     "avg_latency_ms": 55.1,
@@ -239,6 +241,7 @@ class FakeAdminUsageRepo:
                     "cache_hits": 60,
                     "cache_hit_rate": 0.8571,
                     "errors": 2,
+                    "payment_challenges_402": 0,
                     "errors_4xx": 2,
                     "errors_5xx": 0,
                     "avg_latency_ms": 36.8,
@@ -251,6 +254,7 @@ class FakeAdminUsageRepo:
                     "requests": 100,
                     "cache_hits": 60,
                     "errors": 5,
+                    "payment_challenges_402": 18,
                     "errors_4xx": 4,
                     "errors_5xx": 1,
                 }
@@ -363,6 +367,7 @@ def test_ops_static_assets_headers_size_and_hidden_from_openapi() -> None:
             if path == "/ops/":
                 assert "noindex, nofollow" in resp.text
                 assert "innerHTML" not in resp.text
+                assert 'id="kpi-402"' in resp.text
 
         assert "innerHTML" not in (OPS_STATIC_DIR / "app.js").read_text(encoding="utf-8")
         assert c.get("/ops/..%2F.env").status_code == 404
@@ -432,6 +437,7 @@ def test_admin_session_isolation_csrf_and_key_rotation() -> None:
         summary = c.get("/v1/admin/usage/summary", params={"days": 7})
         assert summary.status_code == 200
         s_body = summary.json()
+        assert s_body["totals"]["payment_challenges_402"] == 18
         assert s_body["totals"]["errors_4xx"] == 4
         assert s_body["totals"]["errors_5xx"] == 1
         assert s_body["by_channel"][0]["channel"] == "cardioasist_colleague"

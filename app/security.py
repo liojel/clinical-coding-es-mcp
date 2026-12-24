@@ -64,6 +64,35 @@ PRIVATE_WHITELIST_NETS = tuple(
 
 DEFAULT_KOMODO_NODES: frozenset[str] = frozenset()
 
+MCP_PUBLIC_DISCOVERY_METHODS = frozenset(
+    {"initialize", "ping", "notifications/initialized", "tools/list"}
+)
+MCP_DISCOVERY_MAX_BODY_BYTES = 16_384
+
+
+def _is_allowed_mcp_rpc_msg(item: Any) -> bool:
+    return (
+        isinstance(item, dict)
+        and item.get("jsonrpc") == "2.0"
+        and isinstance(item.get("method"), str)
+        and item["method"] in MCP_PUBLIC_DISCOVERY_METHODS
+    )
+
+
+def is_mcp_public_discovery_payload(body: bytes) -> bool:
+    """Permite únicamente mensajes JSON-RPC 2.0 de descubrimiento/liveness MCP."""
+    if not body or len(body) > MCP_DISCOVERY_MAX_BODY_BYTES:
+        return False
+    try:
+        parsed = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return False
+    if isinstance(parsed, dict):
+        return _is_allowed_mcp_rpc_msg(parsed)
+    if isinstance(parsed, list):
+        return 1 <= len(parsed) <= 20 and all(_is_allowed_mcp_rpc_msg(m) for m in parsed)
+    return False
+
 HONEY_TOKEN_PATHS = frozenset(
     {
         "/.env",
@@ -473,6 +502,8 @@ class ActiveDefenseGuard:
         *,
         rate_limit_per_min: int = 60,
         rate_limit_per_day: int = 1000,
+        mcp_discovery_rate_limit_per_min: int = 30,
+        mcp_discovery_rate_limit_per_day: int = 600,
         max_buckets: int = 5000,
         autoban_hours: int = 24,
         whitelist_ips: set[str] | None = None,
@@ -491,6 +522,8 @@ class ActiveDefenseGuard:
     ) -> None:
         self.rate_limit_per_min = max(1, rate_limit_per_min)
         self.rate_limit_per_day = max(1, rate_limit_per_day)
+        self.mcp_discovery_rate_limit_per_min = max(1, int(mcp_discovery_rate_limit_per_min))
+        self.mcp_discovery_rate_limit_per_day = max(1, int(mcp_discovery_rate_limit_per_day))
         self.max_buckets = max(100, max_buckets)
         self.autoban_seconds = max(60, autoban_hours * 3600)
         self.whitelist_ips = set(whitelist_ips or set())
@@ -509,6 +542,8 @@ class ActiveDefenseGuard:
         self._bans: dict[str, float] = {}
         self._buckets_min: dict[str, deque[float]] = {}
         self._buckets_day: dict[str, deque[float]] = {}
+        self._mcp_disc_min: dict[str, deque[float]] = {}
+        self._mcp_disc_day: dict[str, deque[float]] = {}
         self._alert_cooldowns: dict[str, float] = {}
         self._admin_failures: dict[str, deque[float]] = {}
         self._admin_failures_24h: dict[str, deque[float]] = {}
@@ -583,6 +618,36 @@ class ActiveDefenseGuard:
                 b_day.popleft()
             if len(b_day) >= self.rate_limit_per_day:
                 return False, "Límite diario de consultas excedido."
+
+            b_min.append(now)
+            b_day.append(now)
+        return True, ""
+
+    def check_mcp_discovery_rate_limit(self, ip: str) -> tuple[bool, str]:
+        """Rate-limit dedicado por IP para el handshake público de descubrimiento MCP."""
+        if self.is_whitelisted(ip):
+            return True, ""
+        now = time.time()
+        cutoff_min = now - 60.0
+        cutoff_day = now - 86400.0
+
+        with self._lock:
+            if ip not in self._mcp_disc_min:
+                self._prune_dict_if_needed(self._mcp_disc_min)
+            if ip not in self._mcp_disc_day:
+                self._prune_dict_if_needed(self._mcp_disc_day)
+
+            b_min = self._mcp_disc_min.setdefault(ip, deque())
+            while b_min and b_min[0] < cutoff_min:
+                b_min.popleft()
+            if len(b_min) >= self.mcp_discovery_rate_limit_per_min:
+                return False, "Límite por minuto de descubrimiento MCP excedido."
+
+            b_day = self._mcp_disc_day.setdefault(ip, deque())
+            while b_day and b_day[0] < cutoff_day:
+                b_day.popleft()
+            if len(b_day) >= self.mcp_discovery_rate_limit_per_day:
+                return False, "Límite diario de descubrimiento MCP excedido."
 
             b_min.append(now)
             b_day.append(now)

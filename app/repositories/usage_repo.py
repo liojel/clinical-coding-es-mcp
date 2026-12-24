@@ -73,7 +73,7 @@ class UsageRepository:
         """UPSERT best-effort no bloqueante en public.api_usage_daily."""
         safe_actor = actor_type if actor_type in _VALID_ACTORS else "public"
         status_class = _status_to_class(int(status_code))
-        is_error = 1 if int(status_code) >= 400 else 0
+        is_error = 1 if (int(status_code) >= 400 and int(status_code) != 402) else 0
         hit_inc = 1 if cache_hit else 0
         safe_latency = max(0, int(latency_ms))
         safe_endpoint = normalize_usage_endpoint(endpoint)
@@ -136,9 +136,33 @@ class UsageRepository:
             """
             SELECT COALESCE(SUM(request_count), 0) AS requests,
                    COALESCE(SUM(cache_hits), 0) AS cache_hits,
-                   COALESCE(SUM(error_count), 0) AS errors,
                    COALESCE(
-                       SUM(CASE WHEN status_class = '4xx' THEN request_count ELSE 0 END), 0
+                       SUM(
+                           CASE
+                               WHEN (status_class = '4xx' AND actor_type <> 'x402')
+                                    OR status_class = '5xx'
+                                   THEN request_count
+                               ELSE 0
+                           END
+                       ), 0
+                   ) AS errors,
+                   COALESCE(
+                       SUM(
+                           CASE
+                               WHEN actor_type = 'x402' AND status_class = '4xx'
+                                   THEN request_count
+                               ELSE 0
+                           END
+                       ), 0
+                   ) AS payment_challenges_402,
+                   COALESCE(
+                       SUM(
+                           CASE
+                               WHEN status_class = '4xx' AND actor_type <> 'x402'
+                                   THEN request_count
+                               ELSE 0
+                           END
+                       ), 0
                    ) AS errors_4xx,
                    COALESCE(
                        SUM(CASE WHEN status_class = '5xx' THEN request_count ELSE 0 END), 0
@@ -153,8 +177,28 @@ class UsageRepository:
             SELECT endpoint,
                    SUM(request_count) AS requests,
                    SUM(cache_hits) AS cache_hits,
-                   SUM(error_count) AS errors,
-                   SUM(CASE WHEN status_class = '4xx' THEN request_count ELSE 0 END) AS errors_4xx,
+                   SUM(
+                       CASE
+                           WHEN (status_class = '4xx' AND actor_type <> 'x402')
+                                OR status_class = '5xx'
+                               THEN request_count
+                           ELSE 0
+                       END
+                   ) AS errors,
+                   SUM(
+                       CASE
+                           WHEN actor_type = 'x402' AND status_class = '4xx'
+                               THEN request_count
+                           ELSE 0
+                       END
+                   ) AS payment_challenges_402,
+                   SUM(
+                       CASE
+                           WHEN status_class = '4xx' AND actor_type <> 'x402'
+                               THEN request_count
+                           ELSE 0
+                       END
+                   ) AS errors_4xx,
                    SUM(CASE WHEN status_class = '5xx' THEN request_count ELSE 0 END) AS errors_5xx,
                    SUM(total_latency_ms) AS total_latency_ms
             FROM public.api_usage_daily
@@ -177,8 +221,28 @@ class UsageRepository:
                 END AS channel,
                 SUM(u.request_count) AS requests,
                 SUM(u.cache_hits) AS cache_hits,
-                SUM(u.error_count) AS errors,
-                SUM(CASE WHEN u.status_class = '4xx' THEN u.request_count ELSE 0 END) AS errors_4xx,
+                SUM(
+                    CASE
+                        WHEN (u.status_class = '4xx' AND u.actor_type <> 'x402')
+                             OR u.status_class = '5xx'
+                            THEN u.request_count
+                        ELSE 0
+                    END
+                ) AS errors,
+                SUM(
+                    CASE
+                        WHEN u.actor_type = 'x402' AND u.status_class = '4xx'
+                            THEN u.request_count
+                        ELSE 0
+                    END
+                ) AS payment_challenges_402,
+                SUM(
+                    CASE
+                        WHEN u.status_class = '4xx' AND u.actor_type <> 'x402'
+                            THEN u.request_count
+                        ELSE 0
+                    END
+                ) AS errors_4xx,
                 SUM(CASE WHEN u.status_class = '5xx' THEN u.request_count ELSE 0 END) AS errors_5xx,
                 SUM(u.total_latency_ms) AS total_latency_ms
             FROM public.api_usage_daily u
@@ -202,9 +266,28 @@ class UsageRepository:
                    k.expires_at,
                    SUM(u.request_count) AS requests,
                    SUM(u.cache_hits) AS cache_hits,
-                   SUM(u.error_count) AS errors,
-                   SUM(CASE WHEN u.status_class = '4xx' THEN u.request_count ELSE 0 END)
-                       AS errors_4xx,
+                   SUM(
+                       CASE
+                           WHEN (u.status_class = '4xx' AND u.actor_type <> 'x402')
+                                OR u.status_class = '5xx'
+                               THEN u.request_count
+                           ELSE 0
+                       END
+                   ) AS errors,
+                   SUM(
+                       CASE
+                           WHEN u.actor_type = 'x402' AND u.status_class = '4xx'
+                               THEN u.request_count
+                           ELSE 0
+                       END
+                   ) AS payment_challenges_402,
+                   SUM(
+                       CASE
+                           WHEN u.status_class = '4xx' AND u.actor_type <> 'x402'
+                               THEN u.request_count
+                           ELSE 0
+                       END
+                   ) AS errors_4xx,
                    SUM(CASE WHEN u.status_class = '5xx' THEN u.request_count ELSE 0 END)
                        AS errors_5xx,
                    SUM(u.total_latency_ms) AS total_latency_ms
@@ -222,8 +305,28 @@ class UsageRepository:
             SELECT usage_date::text AS date,
                    SUM(request_count) AS requests,
                    SUM(cache_hits) AS cache_hits,
-                   SUM(error_count) AS errors,
-                   SUM(CASE WHEN status_class = '4xx' THEN request_count ELSE 0 END) AS errors_4xx,
+                   SUM(
+                       CASE
+                           WHEN (status_class = '4xx' AND actor_type <> 'x402')
+                                OR status_class = '5xx'
+                               THEN request_count
+                           ELSE 0
+                       END
+                   ) AS errors,
+                   SUM(
+                       CASE
+                           WHEN actor_type = 'x402' AND status_class = '4xx'
+                               THEN request_count
+                           ELSE 0
+                       END
+                   ) AS payment_challenges_402,
+                   SUM(
+                       CASE
+                           WHEN status_class = '4xx' AND actor_type <> 'x402'
+                               THEN request_count
+                           ELSE 0
+                       END
+                   ) AS errors_4xx,
                    SUM(CASE WHEN status_class = '5xx' THEN request_count ELSE 0 END) AS errors_5xx
             FROM public.api_usage_daily
             WHERE usage_date >= CURRENT_DATE - make_interval(days => :days_offset)
@@ -246,6 +349,7 @@ class UsageRepository:
         total_reqs = int(tot["requests"] or 0)
         total_hits = int(tot["cache_hits"] or 0)
         total_errs = int(tot["errors"] or 0)
+        total_402 = int(tot["payment_challenges_402"] or 0)
         total_4xx = int(tot["errors_4xx"] or 0)
         total_5xx = int(tot["errors_5xx"] or 0)
         total_lat = int(tot["total_latency_ms"] or 0)
@@ -257,6 +361,7 @@ class UsageRepository:
                 "cache_hits": total_hits,
                 "cache_hit_rate": round(total_hits / total_reqs, 4) if total_reqs else 0.0,
                 "errors": total_errs,
+                "payment_challenges_402": total_402,
                 "errors_4xx": total_4xx,
                 "errors_5xx": total_5xx,
                 "avg_latency_ms": round(total_lat / total_reqs, 2) if total_reqs else 0.0,
@@ -267,6 +372,7 @@ class UsageRepository:
                     "requests": int(r["requests"]),
                     "cache_hits": int(r["cache_hits"]),
                     "errors": int(r["errors"]),
+                    "payment_challenges_402": int(r["payment_challenges_402"]),
                     "errors_4xx": int(r["errors_4xx"]),
                     "errors_5xx": int(r["errors_5xx"]),
                     "avg_latency_ms": (
@@ -288,6 +394,7 @@ class UsageRepository:
                         else 0.0
                     ),
                     "errors": int(r["errors"]),
+                    "payment_challenges_402": int(r["payment_challenges_402"]),
                     "errors_4xx": int(r["errors_4xx"]),
                     "errors_5xx": int(r["errors_5xx"]),
                     "avg_latency_ms": (
@@ -321,6 +428,7 @@ class UsageRepository:
                     "requests": int(r["requests"]),
                     "cache_hits": int(r["cache_hits"]),
                     "errors": int(r["errors"]),
+                    "payment_challenges_402": int(r["payment_challenges_402"]),
                     "errors_4xx": int(r["errors_4xx"]),
                     "errors_5xx": int(r["errors_5xx"]),
                     "avg_latency_ms": (
@@ -337,6 +445,7 @@ class UsageRepository:
                     "requests": int(r["requests"]),
                     "cache_hits": int(r["cache_hits"]),
                     "errors": int(r["errors"]),
+                    "payment_challenges_402": int(r["payment_challenges_402"]),
                     "errors_4xx": int(r["errors_4xx"]),
                     "errors_5xx": int(r["errors_5xx"]),
                 }

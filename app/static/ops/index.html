@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="referrer" content="no-referrer">
   <title>Ops · Salud API &amp; MCP</title>
-  <link rel="stylesheet" href="/ops/styles.css?v=3">
+  <link rel="stylesheet" href="/ops/styles.css?v=4">
 </head>
 <body>
   <main id="login-view" class="login-shell">
@@ -106,6 +106,11 @@
             <strong id="kpi-latency" class="kpi-value">—</strong>
             <span class="kpi-sub">Milisegundos</span>
           </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Challenges 402</span>
+            <strong id="kpi-402" class="kpi-value">—</strong>
+            <span class="kpi-sub">Pagos x402 (no error)</span>
+          </article>
           <article class="kpi-card kpi-warn">
             <span class="kpi-label">Errores 4xx</span>
             <strong id="kpi-4xx" class="kpi-value">—</strong>
@@ -140,7 +145,7 @@
                 <th>Requests</th>
                 <th>Cuota</th>
                 <th>Hit %</th>
-                <th>4xx / 5xx</th>
+                <th>402 · 4xx/5xx</th>
                 <th>Latencia</th>
               </tr>
             </thead>
@@ -163,6 +168,7 @@
                 <th>Requests</th>
                 <th>Cache hits</th>
                 <th>Latencia media</th>
+                <th>402</th>
                 <th>4xx</th>
                 <th>5xx</th>
               </tr>
@@ -402,6 +408,6 @@
     </div>
   </div>
 
-  <script src="/ops/app.js?v=3"></script>
+  <script src="/ops/app.js?v=4"></script>
 </body>
 </html>

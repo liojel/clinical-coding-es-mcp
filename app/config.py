@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     # Active Defense Komodo
     rate_limit_per_min: int = 60
     rate_limit_per_day: int = 1000
+    mcp_discovery_rate_limit_per_min: int = 30
+    mcp_discovery_rate_limit_per_day: int = 600
     rate_limit_max_buckets: int = 5000
     autoban_hours: int = 24
     trusted_whitelist_ips: str = ""

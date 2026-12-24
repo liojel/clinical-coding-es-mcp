@@ -43,6 +43,7 @@ from app.security import (
     get_real_client_ip,
     is_authorized_request,
     is_honey_token_path,
+    is_mcp_public_discovery_payload,
     resolve_admin_session_secret,
     resolve_session_secret,
     sanitize_output_data,
@@ -181,6 +182,8 @@ def create_app(
     guard = defense_guard or ActiveDefenseGuard(
         rate_limit_per_min=cfg.rate_limit_per_min,
         rate_limit_per_day=cfg.rate_limit_per_day,
+        mcp_discovery_rate_limit_per_min=cfg.mcp_discovery_rate_limit_per_min,
+        mcp_discovery_rate_limit_per_day=cfg.mcp_discovery_rate_limit_per_day,
         max_buckets=cfg.rate_limit_max_buckets,
         autoban_hours=cfg.autoban_hours,
         whitelist_ips=cfg.parsed_whitelist_ips,
@@ -488,6 +491,41 @@ def create_app(
                 or (path.startswith("/v1") and path not in PUBLIC_V1_PATHS)
             )
         )
+        if needs_auth and path.startswith("/mcp"):
+            has_mcp_creds = bool(
+                _extract_client_api_key(request)
+                or (request.headers.get("x-rapidapi-proxy-secret") or "").strip()
+                or (request.headers.get("payment-signature") or "").strip()
+                or (request.headers.get("x-payment") or "").strip()
+            )
+            if not has_mcp_creds:
+                if request.method == "GET":
+                    actor_type = "public"
+                    err_405 = _error_response(
+                        status_code=405,
+                        code="METHOD_NOT_ALLOWED",
+                        message="Usa POST /mcp/ con JSON-RPC 2.0 (servidor stateless sin SSE).",
+                        notice=cfg.notice,
+                    )
+                    err_405.headers["Allow"] = "POST, OPTIONS"
+                    return _schedule_usage(err_405)
+                if request.method == "POST":
+                    raw_body = await request.body()
+                    if is_mcp_public_discovery_payload(raw_body):
+                        actor_type = "public"
+                        disc_ok, disc_reason = guard.check_mcp_discovery_rate_limit(client_ip)
+                        if not disc_ok:
+                            return _schedule_usage(
+                                _error_response(
+                                    status_code=429,
+                                    code="RATE_LIMITED",
+                                    message=disc_reason,
+                                    notice=cfg.notice,
+                                )
+                            )
+                        request.state.auth_verified = True
+                        needs_auth = False
+
         x402_response_header: str | None = None
         if needs_auth:
             auth_enforced = bool(
