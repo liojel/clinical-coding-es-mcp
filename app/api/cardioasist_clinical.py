@@ -1816,7 +1816,7 @@ class AssistChatRequest(BaseModel):
 
 
 ASSIST_HIDDEN_PRICING_ROLES = frozenset({"directora_medica", "superadmin"})
-ASSIST_PWA_VERSION = "cardioasist-shell-v13"
+ASSIST_PWA_VERSION = "cardioasist-shell-v14"
 
 
 async def _resolve_clinical_user(request: Request) -> dict[str, Any] | None:
@@ -1869,18 +1869,34 @@ def _assist_menu(*, clinical: bool, show_pricing: bool) -> list[dict[str, Any]]:
     whatsapp_item = {
         "id": "whatsapp",
         "label": "Soporte WhatsApp" if clinical else "WhatsApp Soporte",
+        "subtitle": SUPPORT_WHATSAPP_DISPLAY,
         "action": "whatsapp",
         "url": SUPPORT_WHATSAPP_URL,
     }
     if not clinical:
         return [
-            {"id": "assistant", "label": "Asistente IA", "action": "chat"},
-            {"id": "demo", "label": "Probar Modo QA / Demo", "action": "demo"},
+            {
+                "id": "assistant",
+                "label": "Asistente IA",
+                "subtitle": "Guía de uso y codificación 24/7",
+                "action": "chat",
+            },
+            {
+                "id": "demo",
+                "label": "Probar Modo QA / Demo",
+                "subtitle": "Entorno de prueba sin PHI",
+                "action": "demo",
+            },
             {"id": "guide", "label": "Guía Rápida & FAQ", "action": "guide"},
             whatsapp_item,
         ]
     items: list[dict[str, Any]] = [
-        {"id": "assistant", "label": "Asistente IA (Guía y Codificación)", "action": "chat"},
+        {
+            "id": "assistant",
+            "label": "Asistente IA (Guía y Codificación)",
+            "subtitle": "Guía de uso y codificación 24/7",
+            "action": "chat",
+        },
         {"id": "guide", "label": "Guía Rápida & FAQ", "action": "guide"},
         {"id": "report", "label": "Reportar incidencia / Sugerencia", "action": "report"},
         whatsapp_item,
@@ -1890,6 +1906,7 @@ def _assist_menu(*, clinical: bool, show_pricing: bool) -> list[dict[str, Any]]:
             {
                 "id": "pricing",
                 "label": "Planes y Activación",
+                "subtitle": "Suscripción y API",
                 "action": "link",
                 "url": "/pricing",
             }

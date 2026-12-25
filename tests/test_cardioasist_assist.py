@@ -306,15 +306,15 @@ def test_assist_bundle_lazy_and_pricing_fab() -> None:
         assert c.get("/cardioasist/assist/no-existe.js").status_code == 404
 
         index = c.get("/cardioasist/").text
-        assert "/cardioasist/assist/fab.js?v=13" in index
+        assert "/cardioasist/assist/fab.js?v=14" in index
         assert "/cardioasist/assist/widget.js" not in index
         assert "/cardioasist/assist/widget.css" not in index
 
         sw = c.get("/cardioasist/sw.js").text
-        assert "cardioasist-shell-v13" in sw
+        assert "cardioasist-shell-v14" in sw
         assert "/cardioasist/assist/widget.js" not in sw
 
         pricing = c.get("/pricing")
         assert pricing.status_code == 200
-        assert "/cardioasist/assist/fab.js?v=13" in pricing.text
+        assert "/cardioasist/assist/fab.js?v=14" in pricing.text
         assert "/cardioasist/assist/widget.js" not in pricing.text

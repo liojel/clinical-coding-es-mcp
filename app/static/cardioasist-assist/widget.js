@@ -2,19 +2,21 @@
 "use strict";
 if (window.CardioAsistAssistWidget) return;
 
-const PHI_DEFAULT = "No ingreses nombres, cédulas ni datos identificables de pacientes.";
 const DISCLAIMER_DEFAULT = "Apoyo operativo y de codificación; no sustituye el criterio médico.";
+const PLACEHOLDER = "Pregunta sobre CardioAsist, CIE-10/11, LOINC o medicamentos...";
 const WA_URL = "https://wa.me/584124987913";
 const WA_PHONE = "+58 412 498 7913";
 
 let overlay = null;
 let modal = null;
+let titleEl = null;
 let bodyEl = null;
-let phiEl = null;
+let footWrap = null;
 let footEl = null;
 let config = null;
 let configPromise = null;
 let busy = false;
+let opening = false;
 let lastFocus = null;
 let modalOpen = false;
 
@@ -39,8 +41,7 @@ menu: [
 ],
 whatsapp: { display: WA_PHONE, url: WA_URL },
 disclaimer: DISCLAIMER_DEFAULT,
-phi_notice: PHI_DEFAULT,
-pwa_version: "cardioasist-shell-v13",
+pwa_version: "cardioasist-shell-v14",
 };
 }
 
@@ -67,21 +68,20 @@ modal.setAttribute("aria-modal", "true");
 modal.setAttribute("aria-labelledby", "ca-assist-title");
 
 const head = el("div", "ca-assist-head");
-const title = el("h2", "ca-assist-title", "Asistente IA CardioAsist");
-title.id = "ca-assist-title";
+titleEl = el("h2", "ca-assist-title", "Asistente IA CardioAsist");
+titleEl.id = "ca-assist-title";
 const closeBtn = el("button", "ca-assist-close", "×");
 closeBtn.type = "button";
 closeBtn.setAttribute("aria-label", "Cerrar asistente");
 closeBtn.addEventListener("click", close);
-head.append(title, closeBtn);
+head.append(titleEl, closeBtn);
 
-phiEl = el("div", "ca-assist-phi", PHI_DEFAULT);
 bodyEl = el("div", "ca-assist-body");
-const foot = el("div", "ca-assist-foot");
+footWrap = el("div", "ca-assist-foot");
 footEl = el("div", "", DISCLAIMER_DEFAULT);
-foot.appendChild(footEl);
+footWrap.appendChild(footEl);
 
-modal.append(head, phiEl, bodyEl, foot);
+modal.append(head, bodyEl, footWrap);
 overlay.appendChild(modal);
 overlay.addEventListener("click", (ev) => {
 if (ev.target === overlay) close();
@@ -97,99 +97,47 @@ document.dispatchEvent(new CustomEvent("ca-assist-close"));
 if (lastFocus && lastFocus.focus) lastFocus.focus();
 }
 
-function open() {
-lastFocus = document.activeElement;
+function openAt(viewName) {
 buildModal();
-const btn = lastFocus && lastFocus.focus ? lastFocus : null;
-if (btn) btn.blur();
-overlay.classList.remove("ca-assist-hidden");
+lastFocus = document.activeElement;
+if (overlay) overlay.classList.remove("ca-assist-hidden");
 modalOpen = true;
 document.dispatchEvent(new CustomEvent("ca-assist-open"));
-const closeBtn = overlay.querySelector(".ca-assist-close");
-if (closeBtn) closeBtn.focus();
-showMenu();
-}
-
-function openExternal(url) {
-window.open(url, "_blank", "noopener,noreferrer");
-}
-
-function activeViewLabel() {
-const views = document.querySelectorAll(".view");
-for (const v of views) {
-if (!v.hidden) return v.id || "vista";
-}
-const activeNav = document.querySelector(".nav-btn.active");
-if (activeNav && activeNav.dataset && activeNav.dataset.tab) return activeNav.dataset.tab;
-return location.pathname || "/";
-}
-
-function reportUrl() {
+const view = viewName || "chat";
 const cfg = config || fallbackConfig();
-const meta = [
-"Hola, reporto una incidencia o sugerencia en CardioAsist.",
-"Versión PWA: " + (cfg.pwa_version || "desconocida"),
-"Vista activa: " + activeViewLabel(),
-"Rol: " + (cfg.role || "publico"),
-"Modo demo: " + (cfg.is_demo ? "si" : "no"),
-"Descripción: ",
-].join("\n");
-return WA_URL + "?text=" + encodeURIComponent(meta);
-}
-
-function showMenu() {
-const cfg = config || fallbackConfig();
-phiEl.textContent = cfg.phi_notice || PHI_DEFAULT;
-footEl.textContent = cfg.disclaimer || DISCLAIMER_DEFAULT;
-bodyEl.replaceChildren();
-const menu = el("div", "ca-assist-menu");
-(cfg.menu || []).forEach((item) => {
-const isLink = item.action === "link";
-let node;
-if (isLink) {
-node = el("a", "ca-assist-item", item.label);
-node.href = item.url || "/pricing";
-} else {
-node = el("button", "ca-assist-item", item.label);
-node.type = "button";
-node.addEventListener("click", () => handleAction(item));
-}
-menu.appendChild(node);
-});
-bodyEl.appendChild(menu);
-}
-
-function openWhatsApp(url) {
-openExternal(url || (config && config.whatsapp && config.whatsapp.url) || WA_URL);
-}
-
-function handleAction(item) {
-if (item.action === "chat") {
-showChat();
-return;
-}
-if (item.action === "guide") {
+if (footEl) footEl.textContent = cfg.disclaimer || DISCLAIMER_DEFAULT;
+if (footWrap) footWrap.hidden = view !== "chat";
+if (view === "guide") {
+if (titleEl) titleEl.textContent = "Guía Rápida & FAQ";
 showGuide();
-return;
-}
-if (item.action === "demo") {
+} else if (view === "demo") {
+if (titleEl) titleEl.textContent = "Modo QA / Demo";
 showDemo();
-return;
+} else {
+if (titleEl) titleEl.textContent = "Asistente IA CardioAsist";
+showChat();
 }
-if (item.action === "report") {
-openWhatsApp(reportUrl());
-return;
-}
-if (item.action === "whatsapp") {
-openWhatsApp(item.url);
+if (view !== "chat") {
+const closeBtn = overlay ? overlay.querySelector(".ca-assist-close") : null;
+if (closeBtn) closeBtn.focus();
 }
 }
 
-function addBackButton(container) {
-const back = el("button", "ca-assist-back", "‹ Volver al menú");
-back.type = "button";
-back.addEventListener("click", showMenu);
-container.appendChild(back);
+function openWithConfig(viewName) {
+const view = viewName || "chat";
+if (config) {
+openAt(view);
+return;
+}
+if (opening) return;
+opening = true;
+loadConfig().then(() => {
+opening = false;
+openAt(view);
+}).catch(() => {
+opening = false;
+openAt(view);
+});
 }
 
 function guideItems() {
@@ -213,10 +161,7 @@ return [
 }
 
 function showGuide() {
-const cfg = config || fallbackConfig();
-phiEl.textContent = cfg.phi_notice || PHI_DEFAULT;
 bodyEl.replaceChildren();
-addBackButton(bodyEl);
 const box = el("div", "ca-assist-info");
 guideItems().forEach(([q, a]) => {
 const d = el("details", "ca-assist-faq");
@@ -229,10 +174,7 @@ bodyEl.appendChild(box);
 }
 
 function showDemo() {
-const cfg = config || fallbackConfig();
-phiEl.textContent = cfg.phi_notice || PHI_DEFAULT;
 bodyEl.replaceChildren();
-addBackButton(bodyEl);
 const box = el("div", "ca-assist-info");
 box.appendChild(el("p", "", "El Modo QA / Demo permite probar CardioAsist con datos de prueba sin PHI real."));
 box.appendChild(el("p", "", "Las cuentas demo (is_demo) trabajan en un sandbox aislado: sus casos usan prefijos QA-CM / QA-CV, no contaminan estadísticas clínicas y tienen la facturación deshabilitada."));
@@ -257,16 +199,14 @@ return row;
 
 function showChat() {
 const cfg = config || fallbackConfig();
-phiEl.textContent = cfg.phi_notice || PHI_DEFAULT;
 bodyEl.replaceChildren();
-addBackButton(bodyEl);
 const list = el("div", "ca-assist-messages");
 list.setAttribute("aria-live", "polite");
 bodyEl.appendChild(list);
 
 const greeting = cfg.context === "clinical"
-? "Hola. Soy tu guía de CardioAsist para uso de la app y conceptos de codificación (CIE-10, CIE-11, LOINC, CIMA). No escribas datos de pacientes."
-: "Hola. Soy el asistente de CardioAsist. Puedo orientarte sobre la app, planes, API/MCP y modo QA / Demo. No escribas datos de pacientes.";
+? "Hola. Soy tu guía de CardioAsist para uso de la app y conceptos de codificación (CIE-10, CIE-11, LOINC, CIMA)."
+: "Hola. Soy el asistente de CardioAsist. Puedo orientarte sobre la app, planes, API/MCP y modo QA / Demo.";
 addMessage("bot", greeting);
 
 const form = el("form", "ca-assist-form");
@@ -274,7 +214,7 @@ const input = el("input", "ca-assist-input");
 input.type = "text";
 input.maxLength = 800;
 input.autocomplete = "off";
-input.placeholder = "Consulta sin datos de pacientes";
+input.placeholder = PLACEHOLDER;
 input.setAttribute("aria-label", "Mensaje para el asistente");
 const sendBtn = el("button", "ca-assist-send", "Enviar");
 sendBtn.type = "submit";
@@ -304,7 +244,7 @@ const err = new Error((data && data.error && data.error.message) || ("Error HTTP
 throw err;
 }
 pending.textContent = (data && data.reply) || "Sin respuesta del asistente.";
-if (data && data.disclaimer) footEl.textContent = data.disclaimer;
+if (data && data.disclaimer && footEl) footEl.textContent = data.disclaimer;
 } catch (err) {
 pending.className = "ca-assist-msg ca-assist-msg-err";
 pending.textContent = (err && err.message) || "No se pudo consultar al asistente.";
@@ -335,12 +275,8 @@ if (ev.key === "Escape" && modalOpen) close();
 });
 
 window.CardioAsistAssistWidget = {
-open() {
-buildModal();
-open();
-loadConfig().then(() => {
-if (modalOpen) showMenu();
-});
+open(view) {
+openWithConfig(view);
 },
 close,
 };

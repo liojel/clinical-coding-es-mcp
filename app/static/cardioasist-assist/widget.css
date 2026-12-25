@@ -4,13 +4,7 @@
 .ca-assist-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid #24324d;background:#0f1a2e}
 .ca-assist-title{margin:0;font-size:1rem;font-weight:700}
 .ca-assist-close{background:transparent;border:1px solid #24324d;color:#94a3b8;border-radius:10px;width:34px;height:34px;font-size:1.1rem;cursor:pointer}
-.ca-assist-phi{padding:8px 14px;background:#2a1f08;color:#fbbf24;border-bottom:1px solid #3b2c0c;font-size:0.78rem;font-weight:600}
 .ca-assist-body{padding:12px 14px;overflow-y:auto;flex:1}
-.ca-assist-menu{display:grid;gap:8px}
-.ca-assist-item{width:100%;text-align:left;padding:12px 14px;border-radius:12px;border:1px solid #24324d;background:#19253f;color:#e6edf7;font:600 0.92rem/1.25 inherit;cursor:pointer;text-decoration:none;display:block}
-.ca-assist-item:hover{border-color:#2dd4bf}
-.ca-assist-item small{display:block;font-weight:400;color:#94a3b8;margin-top:2px;font-size:0.78rem}
-.ca-assist-back{background:transparent;border:0;color:#38bdf8;font-size:0.82rem;padding:0 0 8px;cursor:pointer;font-weight:600}
 .ca-assist-messages{display:flex;flex-direction:column;gap:8px;min-height:140px}
 .ca-assist-msg{padding:9px 12px;border-radius:12px;font-size:0.88rem;line-height:1.4;white-space:pre-wrap;word-break:break-word;max-width:92%}
 .ca-assist-msg-user{align-self:flex-end;background:#0f766e;color:#f0fdfa}
