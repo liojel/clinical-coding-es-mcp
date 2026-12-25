@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
+from datetime import date
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
@@ -35,11 +36,12 @@ def test_medical_cases_cm_prefix_followup_conversion_stats_and_export() -> None:
             json={
                 "full_name": secret_name,
                 "medical_record": secret_mrn,
-                "age_years": 64,
+                "age_years": 999,
                 "sex": "F",
                 "branch": "cardiac",
                 "priority": "electiva",
                 "management_type": "medico",
+                "evaluation_date": "2026-12-01",
                 "primary_dx_code": "BD10",
                 "primary_dx_system": "CIE11",
                 "primary_dx_label": "Insuficiencia cardíaca congestiva",
@@ -58,9 +60,8 @@ def test_medical_cases_cm_prefix_followup_conversion_stats_and_export() -> None:
                 "branch": "cardiac",
                 "priority": "electiva",
                 "management_type": "quirurgico",
-                "primary_dx_code": "I35.0",
+                "primary_dx_code": "",
                 "primary_dx_label": "Estenosis aórtica",
-                "surgery_date": "2026-12-20",
             },
         )
         assert bad_surg.status_code == 422
@@ -250,11 +251,11 @@ def test_medical_cases_cm_prefix_followup_conversion_stats_and_export() -> None:
             assert "fu_therapy_change" in fu_zip_txt and "ajuste_dosis" not in fu_zip_txt
             assert "sin_cambios" in fu_zip_txt
 
-        # Conversión de CM-2026-0001 a quirúrgico preserva case_code, PHI y seguimientos
-        bad_conv = c.put(
-            f"/v1/cardioasist/cases/{cm1}", json={"management_type": "quirurgico"}
-        )
+        # Validación 422 en actualización (campo obligatorio vacío)
+        bad_conv = c.put(f"/v1/cardioasist/cases/{cm1}", json={"primary_dx_code": ""})
         assert bad_conv.status_code == 422
+
+        # Conversión de CM-2026-0001 a quirúrgico preserva case_code, PHI y seguimientos
 
         conv = c.put(
             f"/v1/cardioasist/cases/{cm1}",
@@ -278,3 +279,74 @@ def test_medical_cases_cm_prefix_followup_conversion_stats_and_export() -> None:
         assert st2["total_cases"] == 2
         assert st2["medical_cases"] == 0
         assert st2["converted_to_surgery"] == 1
+
+
+def test_preop_surgical_and_medical_creation_without_intraop_or_eval_date() -> None:
+    app, _, _ = _build_test_app()
+
+    with TestClient(app, base_url="https://salud.komodohosting.cloud") as c:
+        _login(c)
+
+        # Quirúrgico en fase Pre-op: sin datos de la pestaña 3 (fecha Qx, PCS, abordaje)
+        preop = c.post(
+            "/v1/cardioasist/cases",
+            json={
+                "full_name": "Paciente Preop Quirurgico",
+                "medical_record": "HC-PREOP-001",
+                "age_years": 66,
+                "sex": "M",
+                "branch": "cardiac",
+                "priority": "electiva",
+                "management_type": "quirurgico",
+                "primary_dx_code": "I35.0",
+                "primary_dx_label": "Estenosis aórtica",
+            },
+        )
+        assert preop.status_code == 201
+        body = preop.json()["case"]
+        assert body["case_code"].startswith("CV-")
+        assert body["surgery_date"] is None
+        assert body["primary_proc_code"] is None
+        assert body["approach"] is None
+
+        found = c.get("/v1/cardioasist/cases", params={"q": "PREOP-001"}).json()
+        assert found["count"] == 1
+        assert found["cases"][0]["case_code"] == body["case_code"]
+
+        # Los datos intra-operatorios pueden completarse luego con PUT
+        upd = c.put(
+            f"/v1/cardioasist/cases/{body['case_code']}",
+            json={
+                "surgery_date": "2026-12-26",
+                "primary_proc_code": "02RF0JZ",
+                "primary_proc_label": "Sustitución válvula aórtica",
+                "approach": "esternotomia",
+            },
+        )
+        assert upd.status_code == 200
+        assert upd.json()["case"]["primary_proc_code"] == "02RF0JZ"
+
+        # Médico sin fecha de evaluación: se prellena con la fecha de hoy
+        med = c.post(
+            "/v1/cardioasist/cases",
+            json={
+                "full_name": "Paciente Medico Sin Fecha",
+                "medical_record": "HC-MED-NODATE",
+                "age_years": 71,
+                "sex": "F",
+                "branch": "cardiac",
+                "priority": "electiva",
+                "management_type": "medico",
+                "primary_dx_code": "BD10",
+                "primary_dx_system": "CIE11",
+                "primary_dx_label": "Insuficiencia cardíaca congestiva",
+            },
+        )
+        assert med.status_code == 201
+        mbody = med.json()["case"]
+        assert mbody["case_code"].startswith("CM-")
+        assert mbody["evaluation_date"] == date.today().isoformat()
+
+        found_med = c.get("/v1/cardioasist/cases", params={"q": "NODATE"}).json()
+        assert found_med["count"] == 1
+        assert found_med["cases"][0]["case_code"] == mbody["case_code"]

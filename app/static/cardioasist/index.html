@@ -9,7 +9,7 @@
 <link rel="icon" type="image/svg+xml" href="/cardioasist/icon.svg" />
 <link rel="icon" type="image/png" sizes="192x192" href="/cardioasist/icon-192.png" />
 <link rel="apple-touch-icon" sizes="192x192" href="/cardioasist/icon-192.png" />
-<link rel="stylesheet" href="/cardioasist/styles.css?v=10" />
+<link rel="stylesheet" href="/cardioasist/styles.css?v=11" />
 <title>CardioAsist</title>
 </head>
 <body>
@@ -215,8 +215,8 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 <button id="close-editor-btn" type="button" class="btn-ghost tiny">Volver</button>
 </div>
 <div class="mode-switch" role="tablist" aria-label="Tipo de manejo">
-<button id="mgmt-surg-btn" type="button" class="mode-btn active">Quirúrgico (CV-)</button>
-<button id="mgmt-med-btn" type="button" class="mode-btn">Médico / No Qx (CM-)</button>
+<button id="mgmt-med-btn" type="button" class="mode-btn active">Médico / No Qx (CM-)</button>
+<button id="mgmt-surg-btn" type="button" class="mode-btn">Quirúrgico (CV-)</button>
 </div>
 <div id="case-tab-bar" class="tab-bar" role="tablist">
 <button type="button" class="tab-pill active" data-ctab="1">1. Identif.</button>
@@ -224,8 +224,8 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 <button type="button" class="tab-pill" data-ctab="3">3. Intra-op</button>
 <button type="button" class="tab-pill" data-ctab="4">4. Post-op</button>
 </div>
-<form id="case-form" autocomplete="off">
-<input id="f-mgmt" type="hidden" value="quirurgico" />
+<form id="case-form" autocomplete="off" novalidate>
+<input id="f-mgmt" type="hidden" value="medico" />
 <div class="ctab-pane" data-ctab-pane="1">
 <div class="form-grid">
 <div class="span-2"><label for="f-full-name">Nombre completo *</label><input id="f-full-name" type="text" required /></div>
@@ -246,22 +246,6 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 </div>
 </div>
 <div class="ctab-pane" data-ctab-pane="2" hidden>
-<div id="medical-plan-box" class="cond-box" hidden>
-<div class="cond-title">Evaluación y plan médico (no quirúrgico)</div>
-<div class="form-grid">
-<div><label for="f-eval-date">Fecha de evaluación *</label><input id="f-eval-date" type="date" /></div>
-<div>
-<label for="f-mgmt-plan">Plan de manejo</label>
-<select id="f-mgmt-plan">
-<option value="">—</option>
-<option value="tratamiento_medico">Tratamiento médico</option>
-<option value="vigilancia">Vigilancia</option>
-<option value="derivacion">Derivación</option>
-<option value="pendiente_decision">Pendiente de decisión</option>
-</select>
-</div>
-</div>
-</div>
 <div class="form-grid">
 <div>
 <label for="f-branch">Rama CV *</label>
@@ -291,6 +275,22 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 <div>
 <label for="f-smoking">Tabaquismo</label>
 <select id="f-smoking"><option value="nunca">Nunca</option><option value="exfumador">Exfumador</option><option value="activo">Activo</option></select>
+</div>
+</div>
+<div id="medical-plan-box" class="cond-box" hidden>
+<div class="cond-title">Evaluación y plan médico (no quirúrgico)</div>
+<div class="form-grid">
+<div><label for="f-eval-date">Fecha de evaluación *</label><input id="f-eval-date" type="date" /></div>
+<div>
+<label for="f-mgmt-plan">Plan de manejo</label>
+<select id="f-mgmt-plan">
+<option value="">—</option>
+<option value="tratamiento_medico">Tratamiento médico</option>
+<option value="vigilancia">Vigilancia</option>
+<option value="derivacion">Derivación</option>
+<option value="pendiente_decision">Pendiente de decisión</option>
+</select>
+</div>
 </div>
 </div>
 <div class="check-grid">
@@ -341,10 +341,11 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 </div>
 <div class="ctab-pane" data-ctab-pane="3" hidden>
 <div class="form-grid">
-<div><label for="f-surg-date">Fecha quirúrgica *</label><input id="f-surg-date" type="date" required /></div>
+<div><label for="f-surg-date">Fecha quirúrgica</label><input id="f-surg-date" type="date" /></div>
 <div>
-<label for="f-approach">Abordaje *</label>
+<label for="f-approach">Abordaje</label>
 <select id="f-approach">
+<option value="">— (definir en Intra-op)</option>
 <option value="esternotomia">Esternotomía</option><option value="minitoracotomia">Minitoracotomía</option>
 <option value="abierto">Abierto</option><option value="endovascular">Endovascular</option><option value="hibrido">Híbrido</option>
 </select>
@@ -357,8 +358,8 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 </div>
 <div id="pcs-suggestions" class="suggest-list"></div>
 </div>
-<div><label for="f-proc-code">Código CIE-10-PCS *</label><input id="f-proc-code" type="text" required /></div>
-<div><label for="f-proc-label">Procedimiento principal *</label><input id="f-proc-label" type="text" required /></div>
+<div><label for="f-proc-code">Código CIE-10-PCS</label><input id="f-proc-code" type="text" /></div>
+<div><label for="f-proc-label">Procedimiento principal</label><input id="f-proc-label" type="text" /></div>
 <div><label for="f-dur">Duración total (min)</label><input id="f-dur" type="number" min="1" max="2400" /></div>
 <div><label for="f-ebl">Sangrado est. (mL)</label><input id="f-ebl" type="number" min="0" max="20000" /></div>
 <div class="cardiac-intra"><label for="f-cpb">CEC / Bomba (min)</label><input id="f-cpb" type="number" min="0" max="1200" /></div>
@@ -404,6 +405,7 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 <button id="add-proto-btn" type="button" class="btn-secondary tiny">+ Añadir variable</button>
 </div>
 </div>
+<p id="case-form-error" class="error-text" hidden></p>
 <div class="action-row editor-actions">
 <button id="save-case-btn" type="submit" class="btn-primary">Guardar caso</button>
 <button id="convert-surg-btn" type="button" class="btn-secondary" hidden>Convertir a quirúrgico</button>
@@ -553,7 +555,7 @@ Inicia sesión con tu cuenta clínica para consultar KPIs en tiempo real y expor
 </nav>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="/cardioasist/clinical.js?v=10" defer></script>
+<script src="/cardioasist/clinical.js?v=11" defer></script>
 <script src="/cardioasist/app.js?v=8" defer></script>
 </body>
 </html>

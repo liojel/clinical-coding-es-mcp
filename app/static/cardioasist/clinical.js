@@ -15,6 +15,51 @@ t.hidden = false;
 window.clearTimeout(toast._t);
 toast._t = window.setTimeout(() => { t.hidden = true; }, 2200);
 }
+function todayIso() {
+return new Date().toISOString().slice(0, 10);
+}
+const REQUIRED_CASE_FIELDS = [
+{ id: "f-full-name", tab: 1, label: "Nombre completo" },
+{ id: "f-mrn", tab: 1, label: "N.º historia clínica" },
+{ id: "f-age", tab: 1, label: "Edad" },
+{ id: "f-dx-code", tab: 2, label: "Código diagnóstico" },
+{ id: "f-dx-label", tab: 2, label: "Diagnóstico principal" },
+];
+function showCaseFormError(msg) {
+const box = $("case-form-error");
+if (box) {
+box.textContent = msg || "";
+box.hidden = !msg;
+}
+}
+function clearCaseFormError() {
+showCaseFormError("");
+}
+function validateCaseForm() {
+const isMed = $("f-mgmt").value === "medico";
+if (isMed && !$("f-eval-date").value) $("f-eval-date").value = todayIso();
+for (const f of REQUIRED_CASE_FIELDS) {
+const input = $(f.id);
+if (!input || !input.value.trim()) {
+switchCtab(f.tab);
+input.focus();
+showCaseFormError(`Falta un campo obligatorio: ${f.label}.`);
+toast(`Completa: ${f.label}`);
+return false;
+}
+}
+const ageInput = $("f-age");
+const age = Number(ageInput.value);
+if (!Number.isFinite(age) || age < 0 || age > 120) {
+switchCtab(1);
+ageInput.focus();
+showCaseFormError("La edad debe estar entre 0 y 120 años.");
+toast("Revisa la edad del paciente");
+return false;
+}
+clearCaseFormError();
+return true;
+}
 const clinState = {
 active: false,
 user: null,
@@ -180,8 +225,8 @@ t3.hidden = isMed;
 document.querySelector('[data-ctab-pane="3"]').hidden = isMed || !t3.classList.contains("active");
 t2.textContent = isMed ? "2. Evaluación" : "2. Pre-op";
 t4.textContent = isMed ? "3. Evolución" : "4. Post-op";
-const hasEval = Boolean($("f-eval-date").value);
-$("medical-plan-box").hidden = !isMed && !hasEval;
+if (isMed && !$("f-eval-date").value) $("f-eval-date").value = todayIso();
+$("medical-plan-box").hidden = !isMed;
 $("postop-surg-only").hidden = isMed;
 $("f-eval-date").required = isMed;
 $("f-surg-date").required = !isMed;
@@ -217,6 +262,7 @@ b.classList.toggle("active", b.dataset.ctab === String(num));
 document.querySelectorAll(".ctab-pane").forEach((p) => {
 p.hidden = p.dataset.ctabPane !== String(num);
 });
+clearCaseFormError();
 }
 function addProtoRow(key = "", val = "") {
 const row = el("div", "proto-row");
@@ -307,9 +353,9 @@ if (err.message !== "UNAUTHORIZED") box.appendChild(el("div", "error-text", err.
 function resetEditor() {
 clinState.editingCode = null;
 $("case-form").reset();
-$("f-mgmt").value = "quirurgico";
+$("f-mgmt").value = "medico";
 $("f-bmi").value = "";
-const today = new Date().toISOString().slice(0, 10);
+const today = todayIso();
 $("f-surg-date").value = today;
 $("f-eval-date").value = today;
 $("f-mgmt-plan").value = "";
@@ -433,10 +479,12 @@ box.appendChild(card);
 function collectCasePayload() {
 const isMed = $("f-mgmt").value === "medico";
 const mortRaw = $("f-mort30").value;
+const evalDateRaw = strOrNull("f-eval-date");
+const evaluationDate = isMed || clinState.editingCode ? evalDateRaw : null;
 return {
 record_status: $("f-status").value,
 management_type: isMed ? "medico" : "quirurgico",
-evaluation_date: strOrNull("f-eval-date"),
+evaluation_date: evaluationDate,
 management_plan: strOrNull("f-mgmt-plan"),
 full_name: $("f-full-name").value.trim(),
 medical_record: $("f-mrn").value.trim(),
@@ -470,10 +518,10 @@ vascular_territory: strOrNull("f-vasc-terr"),
 rutherford_grade: intOrNull("f-rutherford"),
 fontaine_stage: strOrNull("f-fontaine"),
 preop_abi: numOrNull("f-abi"),
-surgery_date: isMed ? null : $("f-surg-date").value,
-primary_proc_code: isMed ? null : $("f-proc-code").value.trim(),
-primary_proc_label: isMed ? null : $("f-proc-label").value.trim(),
-approach: isMed ? null : $("f-approach").value,
+surgery_date: isMed ? null : strOrNull("f-surg-date"),
+primary_proc_code: isMed ? null : strOrNull("f-proc-code"),
+primary_proc_label: isMed ? null : strOrNull("f-proc-label"),
+approach: isMed ? null : strOrNull("f-approach"),
 surgery_duration_min: intOrNull("f-dur"),
 cpb_time_min: intOrNull("f-cpb"),
 cross_clamp_time_min: intOrNull("f-clamp"),
@@ -804,6 +852,7 @@ searchCie($("pcs-search").value, "procedimiento", "pcs-suggestions", "f-proc-cod
 );
 $("case-form").addEventListener("submit", async (ev) => {
 ev.preventDefault();
+if (!validateCaseForm()) return;
 $("save-case-btn").disabled = true;
 try {
 const payload = collectCasePayload();
@@ -816,6 +865,7 @@ method,
 headers: { "Content-Type": "application/json" },
 body: JSON.stringify(payload),
 });
+clearCaseFormError();
 toast(`Guardado ${data.case.case_code}`);
 const full = await clinFetch(`/v1/cardioasist/cases/${encodeURIComponent(data.case.case_code)}`);
 populateEditor(full.case, full.followups || []);
@@ -828,6 +878,7 @@ if (err.status === 402) {
 toast(err.message);
 openUpgradePanel();
 } else if (err.message !== "UNAUTHORIZED") {
+showCaseFormError(err.message);
 toast(err.message);
 }
 } finally {

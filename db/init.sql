@@ -410,14 +410,8 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_cases (
     created_at                 timestamptz NOT NULL DEFAULT now(),
     updated_at                 timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT chk_ca_cases_surgical_fields CHECK (
-        (management_type = 'medico' AND evaluation_date IS NOT NULL)
-        OR (
-            management_type = 'quirurgico'
-            AND surgery_date IS NOT NULL
-            AND primary_proc_code IS NOT NULL
-            AND primary_proc_label IS NOT NULL
-            AND approach IS NOT NULL
-        )
+        management_type = 'quirurgico'
+        OR evaluation_date IS NOT NULL
     )
 );
 

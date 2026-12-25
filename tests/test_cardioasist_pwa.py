@@ -202,9 +202,9 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             assert "noindex" in resp.headers.get("x-robots-tag", "")
             if path.endswith("sw.js"):
                 assert resp.headers.get("service-worker-allowed") == "/cardioasist/"
-                assert "cardioasist-shell-v10" in resp.text
-                assert "/cardioasist/clinical.js?v=10" in resp.text
-                assert "/cardioasist/styles.css?v=10" in resp.text
+                assert "cardioasist-shell-v11" in resp.text
+                assert "/cardioasist/clinical.js?v=11" in resp.text
+                assert "/cardioasist/styles.css?v=11" in resp.text
                 assert "/v1/cardioasist/" in resp.text
                 assert "no-store" in resp.headers.get("cache-control", "")
                 assert "max-age=0" in resp.headers.get("cache-control", "")
@@ -239,8 +239,14 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
                 assert c.head(path).status_code == 200
                 assert 'id="install-btn" type="button" class="btn-install">Instalar<' in resp.text
                 assert "/cardioasist/app.js?v=8" in resp.text
-                assert "/cardioasist/clinical.js?v=10" in resp.text
-                assert "/cardioasist/styles.css?v=10" in resp.text
+                assert "/cardioasist/clinical.js?v=11" in resp.text
+                assert "/cardioasist/styles.css?v=11" in resp.text
+                assert 'id="case-form" autocomplete="off" novalidate' in resp.text
+                assert 'id="case-form-error"' in resp.text
+                assert resp.text.index('id="dx-search"') < resp.text.index('id="medical-plan-box"')
+                assert resp.text.index('id="mgmt-med-btn"') < resp.text.index('id="mgmt-surg-btn"')
+                assert 'id="mgmt-med-btn" type="button" class="mode-btn active"' in resp.text
+                assert 'id="f-mgmt" type="hidden" value="medico"' in resp.text
                 assert "dx-search-bar" in resp.text
                 assert 'id="f-mgmt"' in resp.text
                 assert 'id="f-eval-date"' in resp.text
@@ -255,6 +261,10 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             if path.endswith("app.js"):
                 assert "updateViaCache" in resp.text
                 assert "controllerchange" in resp.text
+            if path.endswith("clinical.js"):
+                assert "validateCaseForm" in resp.text
+                assert "case-form-error" in resp.text
+                assert '$("f-mgmt").value = "medico"' in resp.text
 
         assert c.get("/cardioasist/..%2F..%2F.env").status_code == 404
         assert c.get("/cardioasist/no-existe.js").status_code == 404
@@ -301,7 +311,7 @@ def test_cardioasist_session_cookie_quota_revocation_and_logout() -> None:
         revoked = c.get("/v1/medicamentos/search", params={"query": "enalapril"})
         assert revoked.status_code == 401
         assert revoked.json()["error"]["code"] == "SESSION_REVOKED"
-        assert 'max-age=0' in revoked.headers.get("set-cookie", "").lower()
+        assert "max-age=0" in revoked.headers.get("set-cookie", "").lower()
 
         # Logout explícito limpia cookie y GET session devuelve 401
         logout = c.post("/v1/cardioasist/logout")

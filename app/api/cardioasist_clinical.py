@@ -188,10 +188,10 @@ class CaseCreateRequest(BaseModel):
         Literal["tratamiento_medico", "vigilancia", "derivacion", "pendiente_decision"] | None
     ) = None
 
-    # Pestaña 3 — Intra-operatorio (solo manejo quirúrgico)
+    # Pestaña 3 — Intra-operatorio (opcional en fase Pre-op; se completa luego)
     surgery_date: date | None = None
-    primary_proc_code: str | None = Field(default=None, min_length=1, max_length=32)
-    primary_proc_label: str | None = Field(default=None, min_length=1, max_length=260)
+    primary_proc_code: str | None = Field(default=None, max_length=32)
+    primary_proc_label: str | None = Field(default=None, max_length=260)
     associated_procs: list[CodeItem] = Field(default_factory=list, max_length=20)
     approach: (
         Literal["esternotomia", "minitoracotomia", "abierto", "endovascular", "hibrido"] | None
@@ -224,16 +224,14 @@ class CaseCreateRequest(BaseModel):
     @model_validator(mode="after")
     def _check_management_fields(self) -> CaseCreateRequest:
         if self.management_type == "quirurgico":
-            missing = [
-                name
-                for name in ("surgery_date", "primary_proc_code", "primary_proc_label", "approach")
-                if getattr(self, name) in (None, "")
-            ]
-            if missing:
-                raise ValueError("Un caso quirúrgico requiere: " + ", ".join(missing) + ".")
+            # Fase Pre-op: los datos intra-operatorios (fecha quirúrgica, CIE-10-PCS,
+            # abordaje) son opcionales al crear y pueden completarse después.
+            for name in ("primary_proc_code", "primary_proc_label"):
+                if getattr(self, name) == "":
+                    setattr(self, name, None)
         else:
             if self.evaluation_date is None:
-                raise ValueError("Un caso médico requiere la fecha de evaluación.")
+                self.evaluation_date = date.today()
             # Un caso médico no lleva datos intra/post-operatorios quirúrgicos
             self.surgery_date = None
             self.primary_proc_code = None
@@ -295,8 +293,8 @@ class CaseUpdateRequest(BaseModel):
         Literal["tratamiento_medico", "vigilancia", "derivacion", "pendiente_decision"] | None
     ) = None
     surgery_date: date | None = None
-    primary_proc_code: str | None = Field(default=None, min_length=1, max_length=32)
-    primary_proc_label: str | None = Field(default=None, min_length=1, max_length=260)
+    primary_proc_code: str | None = Field(default=None, max_length=32)
+    primary_proc_label: str | None = Field(default=None, max_length=260)
     associated_procs: list[CodeItem] | None = Field(default=None, max_length=20)
     approach: (
         Literal["esternotomia", "minitoracotomia", "abierto", "endovascular", "hibrido"] | None
@@ -597,9 +595,7 @@ async def cardioasist_bootstrap(request: Request) -> JSONResponse:
                     content={
                         "authenticated": True,
                         "mode": "clinical",
-                        "clinical": _user_public_dict(
-                            user, entitlements=ent, expires_at=exp_iso
-                        ),
+                        "clinical": _user_public_dict(user, entitlements=ent, expires_at=exp_iso),
                         "colleague": None,
                     },
                     headers=CLINICAL_HEADERS,
@@ -1167,6 +1163,8 @@ async def create_case(
         )
     is_medical = payload.management_type == "medico"
     index_date = payload.evaluation_date if is_medical else payload.surgery_date
+    if index_date is None:
+        index_date = date.today()
     case_code = await repo.reserve_next_case_code(index_date.year, "CM" if is_medical else "CV")
     raw = payload.model_dump()
 
@@ -1272,23 +1270,13 @@ async def update_case(
     merged = {**existing, **sent}
     if merged.get("management_type") == "medico":
         if not merged.get("evaluation_date"):
-            raise AppError(
-                code="VALIDATION_ERROR",
-                message="Un caso médico requiere la fecha de evaluación.",
-                status_code=422,
-            )
+            today = date.today()
+            updates["evaluation_date"] = today
+            merged["evaluation_date"] = today
     else:
-        missing = [
-            n
-            for n in ("surgery_date", "primary_proc_code", "primary_proc_label", "approach")
-            if not merged.get(n)
-        ]
-        if missing:
-            raise AppError(
-                code="VALIDATION_ERROR",
-                message="Un caso quirúrgico requiere: " + ", ".join(missing) + ".",
-                status_code=422,
-            )
+        for name in ("primary_proc_code", "primary_proc_label"):
+            if updates.get(name) == "":
+                updates[name] = None
 
     updated = await repo.update_case(
         case_code=cc,
@@ -1715,9 +1703,7 @@ async def verify_subscription_crypto(
             status_code=409,
         )
 
-    contract = (
-        cfg.pay_usdc_bsc_contract if payload.token == "USDC" else cfg.pay_usdt_bsc_contract
-    )
+    contract = cfg.pay_usdc_bsc_contract if payload.token == "USDC" else cfg.pay_usdt_bsc_contract
     payment_method = "bsc_usdc" if payload.token == "USDC" else "bsc_usdt"
     verified = await verify_bsc_token_receipt(
         tx_hash=tx_clean,
