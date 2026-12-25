@@ -9,7 +9,7 @@
 <link rel="icon" type="image/svg+xml" href="/cardioasist/icon.svg" />
 <link rel="icon" type="image/png" sizes="192x192" href="/cardioasist/icon-192.png" />
 <link rel="apple-touch-icon" sizes="192x192" href="/cardioasist/icon-192.png" />
-<link rel="stylesheet" href="/cardioasist/styles.css?v=11" />
+<link rel="stylesheet" href="/cardioasist/styles.css?v=12" />
 <title>CardioAsist</title>
 </head>
 <body>
@@ -108,6 +108,7 @@ Datos nominales protegidos con cifrado <strong>AES-256-GCM</strong> en servidor.
 Referencia oficial AEMPS CIMA / CIE / LOINC · <strong>Cero datos de pacientes (PII)</strong>
 </div>
 <main class="content">
+<div id="demo-banner" class="warn-strip" hidden>Modo QA / Demo — datos de prueba, sin PHI real</div>
 <section id="view-registry" class="view" hidden>
 <div id="clinical-gate-card" class="auth-card" hidden>
 <h2>Acceso a Registro CV</h2>
@@ -555,7 +556,7 @@ Inicia sesión con tu cuenta clínica para consultar KPIs en tiempo real y expor
 </nav>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="/cardioasist/clinical.js?v=11" defer></script>
+<script src="/cardioasist/clinical.js?v=12" defer></script>
 <script src="/cardioasist/app.js?v=8" defer></script>
 </body>
 </html>

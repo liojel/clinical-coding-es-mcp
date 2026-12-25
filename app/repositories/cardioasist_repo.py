@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 CASE_MUTABLE_COLUMNS = (
     "record_status",
+    "is_demo",
     "phi_full_name_enc",
     "phi_medical_record_enc",
     "phi_hospital_enc",
@@ -126,7 +127,7 @@ def _prep_param(col: str, val: Any) -> Any:
 _USER_SELECT_COLS = (
     "id, username, display_name, role, password_hash, linked_api_key_id, "
     "is_active, must_change_password, email, country, specialty, license_number, "
-    "audit_status, plan_tier, billing_cycle, is_early_adopter, trial_case_limit, "
+    "audit_status, plan_tier, billing_cycle, is_early_adopter, is_demo, trial_case_limit, "
     "trial_ends_at, subscription_expires_at, audit_notes, komodo_username, komodo_phone, "
     "last_login_at, created_at, updated_at"
 )
@@ -134,7 +135,7 @@ _USER_SELECT_COLS = (
 _USER_PUBLIC_COLS = (
     "id, username, display_name, role, linked_api_key_id, "
     "is_active, must_change_password, email, country, specialty, license_number, "
-    "audit_status, plan_tier, billing_cycle, is_early_adopter, trial_case_limit, "
+    "audit_status, plan_tier, billing_cycle, is_early_adopter, is_demo, trial_case_limit, "
     "trial_ends_at, subscription_expires_at, audit_notes, komodo_username, komodo_phone, "
     "last_login_at, created_at, updated_at"
 )
@@ -181,9 +182,7 @@ class CardioAsistRepository:
             row = (await session.execute(sql, {"ident": clean})).first()
             return _row_to_dict(row) if row else None
 
-    async def get_user_by_license(
-        self, country: str, license_number: str
-    ) -> dict[str, Any] | None:
+    async def get_user_by_license(self, country: str, license_number: str) -> dict[str, Any] | None:
         sql = text(
             f"SELECT {_USER_SELECT_COLS} "
             "FROM public.cardioasist_users "
@@ -226,17 +225,14 @@ class CardioAsistRepository:
 
     async def get_user_by_id(self, user_id: int) -> dict[str, Any] | None:
         sql = text(
-            f"SELECT {_USER_SELECT_COLS} "
-            "FROM public.cardioasist_users WHERE id = :user_id LIMIT 1"
+            f"SELECT {_USER_SELECT_COLS} FROM public.cardioasist_users WHERE id = :user_id LIMIT 1"
         )
         async with self._session_factory() as session:
             row = (await session.execute(sql, {"user_id": int(user_id)})).first()
             return _row_to_dict(row) if row else None
 
     async def list_users(self) -> list[dict[str, Any]]:
-        sql = text(
-            f"SELECT {_USER_PUBLIC_COLS} FROM public.cardioasist_users ORDER BY id ASC"
-        )
+        sql = text(f"SELECT {_USER_PUBLIC_COLS} FROM public.cardioasist_users ORDER BY id ASC")
         async with self._session_factory() as session:
             rows = (await session.execute(sql)).all()
             return [_row_to_dict(r) for r in rows]
@@ -259,10 +255,11 @@ class CardioAsistRepository:
         sql = text(
             "SELECT u.id, u.username, u.display_name, u.role, u.is_active, "
             "u.email, u.country, u.specialty, u.license_number, u.audit_status, "
-            "u.plan_tier, u.billing_cycle, u.is_early_adopter, u.trial_case_limit, "
+            "u.plan_tier, u.billing_cycle, u.is_early_adopter, u.is_demo, u.trial_case_limit, "
             "u.trial_ends_at, u.subscription_expires_at, u.audit_notes, "
             "u.komodo_username, u.komodo_phone, u.last_login_at, u.created_at, "
-            "COUNT(c.id)::int AS case_count "
+            "COUNT(c.id) FILTER (WHERE c.is_demo = false)::int AS case_count, "
+            "COUNT(c.id) FILTER (WHERE c.is_demo = true)::int AS demo_case_count "
             "FROM public.cardioasist_users u "
             "LEFT JOIN public.cardioasist_cases c "
             "  ON c.owner_user_id = u.id AND c.deleted_at IS NULL "
@@ -293,17 +290,18 @@ class CardioAsistRepository:
         trial_ends_at: Any | None = None,
         komodo_username: str | None = None,
         komodo_phone: str | None = None,
+        is_demo: bool = False,
     ) -> dict[str, Any]:
         sql = text(
             "INSERT INTO public.cardioasist_users "
             "(username, display_name, role, password_hash, linked_api_key_id, "
             "must_change_password, email, country, specialty, license_number, "
-            "audit_status, plan_tier, trial_case_limit, trial_ends_at, "
-            "komodo_username, komodo_phone) "
+            "audit_status, plan_tier, is_early_adopter, is_demo, trial_case_limit, "
+            "trial_ends_at, komodo_username, komodo_phone) "
             "VALUES (:username, :display_name, :role, :password_hash, :linked_api_key_id, "
             ":must_change_password, :email, :country, :specialty, :license_number, "
-            ":audit_status, :plan_tier, :trial_case_limit, :trial_ends_at, "
-            ":komodo_username, :komodo_phone) "
+            ":audit_status, :plan_tier, :is_early_adopter, :is_demo, :trial_case_limit, "
+            ":trial_ends_at, :komodo_username, :komodo_phone) "
             f"RETURNING {_USER_PUBLIC_COLS}"
         )
         async with self._session_factory() as session:
@@ -323,6 +321,8 @@ class CardioAsistRepository:
                         "license_number": license_number.strip() if license_number else None,
                         "audit_status": audit_status,
                         "plan_tier": plan_tier,
+                        "is_early_adopter": False,
+                        "is_demo": bool(is_demo),
                         "trial_case_limit": int(trial_case_limit),
                         "trial_ends_at": trial_ends_at,
                         "komodo_username": komodo_username.strip() if komodo_username else None,
@@ -339,6 +339,8 @@ class CardioAsistRepository:
         updates: dict[str, Any],
     ) -> dict[str, Any] | None:
         allowed = {
+            "role",
+            "is_demo",
             "audit_status",
             "plan_tier",
             "billing_cycle",
@@ -375,18 +377,22 @@ class CardioAsistRepository:
             await session.commit()
             return _row_to_dict(row) if row else None
 
-    async def count_active_cases_for_user(self, user_id: int) -> int:
-        sql = text(
-            "SELECT COUNT(*)::int FROM public.cardioasist_cases "
-            "WHERE owner_user_id = :uid AND deleted_at IS NULL"
-        )
+    async def count_active_cases_for_user(
+        self, user_id: int, *, is_demo: bool | None = None
+    ) -> int:
+        where = "WHERE owner_user_id = :uid AND deleted_at IS NULL"
+        params: dict[str, Any] = {"uid": int(user_id)}
+        if is_demo is not None:
+            where += " AND is_demo = :is_demo"
+            params["is_demo"] = bool(is_demo)
+        sql = text(f"SELECT COUNT(*)::int FROM public.cardioasist_cases {where}")
         async with self._session_factory() as session:
-            return int((await session.execute(sql, {"uid": int(user_id)})).scalar_one())
+            return int((await session.execute(sql, params)).scalar_one())
 
     async def count_early_adopters(self) -> int:
         sql = text(
             "SELECT COUNT(*)::int FROM public.cardioasist_users "
-            "WHERE is_early_adopter = true"
+            "WHERE is_early_adopter = true AND is_demo = false"
         )
         async with self._session_factory() as session:
             return int((await session.execute(sql)).scalar_one())
@@ -438,8 +444,7 @@ class CardioAsistRepository:
     # ------------------------------------------------------------------
     async def subscription_reference_exists(self, payment_reference: str) -> bool:
         sql = text(
-            "SELECT 1 FROM public.cardioasist_subscriptions "
-            "WHERE payment_reference = :ref LIMIT 1"
+            "SELECT 1 FROM public.cardioasist_subscriptions WHERE payment_reference = :ref LIMIT 1"
         )
         async with self._session_factory() as session:
             row = (await session.execute(sql, {"ref": payment_reference.strip()})).first()
@@ -634,19 +639,28 @@ class CardioAsistRepository:
     # ------------------------------------------------------------------
     # Generador atómico CV-YYYY-NNNN + CRUD de casos
     # ------------------------------------------------------------------
-    async def reserve_next_case_code(self, year: int, prefix: str = "CV") -> str:
-        prefix = "CM" if str(prefix).upper() == "CM" else "CV"
+    async def reserve_next_case_code(
+        self, year: int, prefix: str = "CV", is_demo: bool = False
+    ) -> str:
+        prefix = "CM" if str(prefix).upper() in {"CM", "QA-CM"} else "CV"
+        is_demo = bool(is_demo)
+        code_prefix = f"QA-{prefix}" if is_demo else prefix
         sql = text(
-            "INSERT INTO public.cardioasist_case_counters (prefix, case_year, last_seq) "
-            "VALUES (:p, :y, 1) "
-            "ON CONFLICT (prefix, case_year) DO UPDATE "
+            "INSERT INTO public.cardioasist_case_counters "
+            "(is_demo, prefix, case_year, last_seq) "
+            "VALUES (:is_demo, :p, :y, 1) "
+            "ON CONFLICT (is_demo, prefix, case_year) DO UPDATE "
             "SET last_seq = public.cardioasist_case_counters.last_seq + 1 "
             "RETURNING last_seq"
         )
         async with self._session_factory() as session:
-            seq = int((await session.execute(sql, {"p": prefix, "y": int(year)})).scalar_one())
+            seq = int(
+                (
+                    await session.execute(sql, {"is_demo": is_demo, "p": prefix, "y": int(year)})
+                ).scalar_one()
+            )
             await session.commit()
-        return f"{prefix}-{int(year):04d}-{seq:04d}"
+        return f"{code_prefix}-{int(year):04d}-{seq:04d}"
 
     async def create_case(
         self,
@@ -684,12 +698,16 @@ class CardioAsistRepository:
         case_code: str,
         *,
         owner_user_id: int | None = None,
+        is_demo: bool | None = None,
     ) -> dict[str, Any] | None:
         where = "case_code = :case_code AND deleted_at IS NULL"
         params: dict[str, Any] = {"case_code": case_code.strip().upper()}
         if owner_user_id is not None:
             where += " AND owner_user_id = :owner_user_id"
             params["owner_user_id"] = int(owner_user_id)
+        if is_demo is not None:
+            where += " AND is_demo = :is_demo"
+            params["is_demo"] = bool(is_demo)
         sql = text(f"SELECT * FROM public.cardioasist_cases WHERE {where} LIMIT 1")
         async with self._session_factory() as session:
             row = (await session.execute(sql, params)).first()
@@ -699,6 +717,7 @@ class CardioAsistRepository:
         self,
         *,
         owner_user_id: int | None = None,
+        is_demo: bool | None = None,
         branch: str | None = None,
         priority: str | None = None,
         status: str | None = None,
@@ -717,6 +736,9 @@ class CardioAsistRepository:
         if owner_user_id is not None:
             clauses.append("owner_user_id = :owner_user_id")
             params["owner_user_id"] = int(owner_user_id)
+        if is_demo is not None:
+            clauses.append("is_demo = :is_demo")
+            params["is_demo"] = bool(is_demo)
         if branch:
             clauses.append("branch = :branch")
             params["branch"] = branch
@@ -755,11 +777,12 @@ class CardioAsistRepository:
         case_code: str,
         owner_user_id: int | None,
         updates: dict[str, Any],
+        is_demo: bool | None = None,
     ) -> dict[str, Any] | None:
         sets: list[str] = []
         params: dict[str, Any] = {"case_code": case_code.strip().upper()}
         for col, val in updates.items():
-            if col not in CASE_MUTABLE_COLUMNS:
+            if col not in CASE_MUTABLE_COLUMNS or col == "is_demo":
                 continue
             if col in JSONB_CASE_COLUMNS:
                 sets.append(f"{col} = CAST(:{col} AS jsonb)")
@@ -768,13 +791,18 @@ class CardioAsistRepository:
             params[col] = _prep_param(col, val)
 
         if not sets:
-            return await self.get_case_by_code(case_code, owner_user_id=owner_user_id)
+            return await self.get_case_by_code(
+                case_code, owner_user_id=owner_user_id, is_demo=is_demo
+            )
 
         sets.append("updated_at = now()")
         where = "case_code = :case_code AND deleted_at IS NULL"
         if owner_user_id is not None:
             where += " AND owner_user_id = :owner_user_id"
             params["owner_user_id"] = int(owner_user_id)
+        if is_demo is not None:
+            where += " AND is_demo = :is_demo"
+            params["is_demo"] = bool(is_demo)
 
         sql = text(
             f"UPDATE public.cardioasist_cases SET {', '.join(sets)} WHERE {where} RETURNING *"
@@ -789,12 +817,16 @@ class CardioAsistRepository:
         *,
         case_code: str,
         owner_user_id: int | None,
+        is_demo: bool | None = None,
     ) -> bool:
         where = "case_code = :case_code AND deleted_at IS NULL"
         params: dict[str, Any] = {"case_code": case_code.strip().upper()}
         if owner_user_id is not None:
             where += " AND owner_user_id = :owner_user_id"
             params["owner_user_id"] = int(owner_user_id)
+        if is_demo is not None:
+            where += " AND is_demo = :is_demo"
+            params["is_demo"] = bool(is_demo)
         sql = text(
             "UPDATE public.cardioasist_cases "
             f"SET deleted_at = now(), updated_at = now() WHERE {where}"
@@ -906,6 +938,7 @@ class CardioAsistRepository:
         self,
         *,
         owner_user_id: int | None = None,
+        is_demo: bool | None = None,
         branch: str | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
@@ -915,6 +948,9 @@ class CardioAsistRepository:
         if owner_user_id is not None:
             clauses.append("owner_user_id = :owner_user_id")
             params["owner_user_id"] = int(owner_user_id)
+        if is_demo is not None:
+            clauses.append("is_demo = :is_demo")
+            params["is_demo"] = bool(is_demo)
         if branch:
             clauses.append("branch = :branch")
             params["branch"] = branch
@@ -1111,6 +1147,7 @@ class CardioAsistRepository:
         self,
         *,
         owner_user_id: int | None = None,
+        is_demo: bool | None = None,
         branch: str | None = None,
         management_type: str | None = None,
         date_from: date | None = None,
@@ -1121,6 +1158,9 @@ class CardioAsistRepository:
         if owner_user_id is not None:
             clauses.append("owner_user_id = :owner_user_id")
             params["owner_user_id"] = int(owner_user_id)
+        if is_demo is not None:
+            clauses.append("is_demo = :is_demo")
+            params["is_demo"] = bool(is_demo)
         if branch:
             clauses.append("branch = :branch")
             params["branch"] = branch
@@ -1147,6 +1187,7 @@ class CardioAsistRepository:
         self,
         *,
         owner_user_id: int | None = None,
+        is_demo: bool | None = None,
         branch: str | None = None,
         management_type: str | None = None,
         date_from: date | None = None,
@@ -1157,6 +1198,9 @@ class CardioAsistRepository:
         if owner_user_id is not None:
             clauses.append("c.owner_user_id = :owner_user_id")
             params["owner_user_id"] = int(owner_user_id)
+        if is_demo is not None:
+            clauses.append("c.is_demo = :is_demo")
+            params["is_demo"] = bool(is_demo)
         if branch:
             clauses.append("c.branch = :branch")
             params["branch"] = branch

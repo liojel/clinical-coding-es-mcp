@@ -218,9 +218,7 @@ async def create_admin_session(
             content={
                 "error": {
                     "code": "ADMIN_LOGIN_LOCKED",
-                    "message": (
-                        "Demasiados intentos fallidos. Acceso temporalmente bloqueado."
-                    ),
+                    "message": ("Demasiados intentos fallidos. Acceso temporalmente bloqueado."),
                     "details": {"retry_after_seconds": retry_after},
                 },
                 "notice": cfg.notice,
@@ -611,9 +609,7 @@ async def change_admin_password(
         hash_clinical_password(payload.new_password),
         must_change_password=False,
     )
-    asyncio.create_task(
-        repo.record_audit(user_id=int(uid), action="ops_password_change", meta={})
-    )
+    asyncio.create_task(repo.record_audit(user_id=int(uid), action="ops_password_change", meta={}))
     return JSONResponse(
         status_code=200,
         headers=ADMIN_JSON_HEADERS,
@@ -731,9 +727,7 @@ async def list_admin_keys(
         if st in status_counts:
             status_counts[st] += 1
 
-    filtered = (
-        [k for k in all_keys if k.get("status") == norm_status] if norm_status else all_keys
-    )
+    filtered = [k for k in all_keys if k.get("status") == norm_status] if norm_status else all_keys
     return JSONResponse(
         status_code=200,
         headers=ADMIN_JSON_HEADERS,
@@ -909,9 +903,11 @@ class AdminClinicalUserPatch(BaseModel):
     audit_status: Literal["pending_audit", "approved", "resident_verified", "suspended"] | None = (
         None
     )
-    plan_tier: Literal["founder_courtesy", "trial", "resident", "early_adopter", "pro"] | None = (
-        None
-    )
+    role: Literal["surgeon", "researcher", "admin", "superadmin", "qa_demo"] | None = None
+    is_demo: bool | None = None
+    plan_tier: (
+        Literal["founder_courtesy", "trial", "resident", "early_adopter", "pro", "demo"] | None
+    ) = None
     billing_cycle: Literal["monthly", "annual"] | None = None
     subscription_days: int | None = Field(default=None, ge=1, le=3650)
     is_active: bool | None = None
@@ -949,7 +945,7 @@ async def list_admin_clinical_users(
             status_code=503,
         )
     allowed_audit = {"pending_audit", "approved", "resident_verified", "suspended"}
-    allowed_plans = {"founder_courtesy", "trial", "resident", "early_adopter", "pro"}
+    allowed_plans = {"founder_courtesy", "trial", "resident", "early_adopter", "pro", "demo"}
     norm_audit = (audit_status or "").strip() or None
     norm_plan = (plan_tier or "").strip() or None
     if norm_audit and norm_audit not in allowed_audit:
@@ -958,11 +954,16 @@ async def list_admin_clinical_users(
         raise InvalidParameterError("plan_tier inválido.")
 
     all_users = await repo.list_users_with_case_counts()
-    ea_used = sum(1 for u in all_users if u.get("is_early_adopter"))
+    ea_used = sum(1 for u in all_users if u.get("is_early_adopter") and not u.get("is_demo"))
     max_ea = int(cfg.cardioasist_early_adopter_max_slots or 50)
     summary = {
         "total_users": len(all_users),
-        "pending_audit": sum(1 for u in all_users if u.get("audit_status") == "pending_audit"),
+        "demo_users": sum(1 for u in all_users if u.get("is_demo")),
+        "pending_audit": sum(
+            1
+            for u in all_users
+            if u.get("audit_status") == "pending_audit" and not u.get("is_demo")
+        ),
         "early_adopter_used": ea_used,
         "early_adopter_max": max_ea,
         "early_adopter_remaining": max(0, max_ea - ea_used),
@@ -1005,6 +1006,8 @@ async def patch_admin_clinical_user(
     sent = payload.model_dump(exclude_unset=True)
     updates: dict[str, Any] = {}
     for k in (
+        "role",
+        "is_demo",
         "audit_status",
         "plan_tier",
         "billing_cycle",
@@ -1015,6 +1018,45 @@ async def patch_admin_clinical_user(
     ):
         if k in sent:
             updates[k] = sent[k]
+
+    target_is_demo = bool(target.get("is_demo"))
+    req_is_demo = sent.get("is_demo")
+    req_role = sent.get("role")
+    req_plan = sent.get("plan_tier")
+    wants_demo = req_is_demo is True or req_role == "qa_demo" or req_plan == "demo"
+    leaving_demo = (
+        req_is_demo is False
+        or (target_is_demo and req_role is not None and req_role != "qa_demo")
+        or (target_is_demo and req_plan is not None and req_plan != "demo")
+    )
+    contradictory_demo = (
+        req_is_demo is True
+        and (
+            (req_role is not None and req_role != "qa_demo")
+            or (req_plan is not None and req_plan != "demo")
+        )
+    ) or (req_is_demo is False and (req_role == "qa_demo" or req_plan == "demo"))
+    if wants_demo and (leaving_demo or contradictory_demo):
+        raise InvalidParameterError("La cuenta no puede ser demo y no-demo a la vez.")
+    if wants_demo:
+        updates.update(
+            {
+                "is_demo": True,
+                "role": "qa_demo",
+                "plan_tier": "demo",
+                "audit_status": "approved",
+                "is_active": True,
+                "subscription_expires_at": None,
+                "is_early_adopter": False,
+                "billing_cycle": None,
+            }
+        )
+    elif leaving_demo:
+        updates["is_demo"] = False
+        updates["role"] = req_role if req_role and req_role != "qa_demo" else "surgeon"
+        if req_plan is None:
+            updates["plan_tier"] = "trial"
+            updates["audit_status"] = "approved"
 
     if sent.get("audit_status") == "suspended":
         updates["is_active"] = False
@@ -1029,7 +1071,7 @@ async def patch_admin_clinical_user(
         updates["is_early_adopter"] = True
 
     sub_days = sent.get("subscription_days")
-    if sub_days and sent.get("plan_tier") != "founder_courtesy":
+    if sub_days and not updates.get("is_demo") and sent.get("plan_tier") != "founder_courtesy":
         updates["subscription_expires_at"] = datetime.now(UTC) + timedelta(days=int(sub_days))
         if hasattr(repo, "activate_subscription") and sent.get("plan_tier") in {
             "resident",

@@ -434,6 +434,8 @@ def _user_public_dict(
         "username": user["username"],
         "display_name": user["display_name"],
         "role": user["role"],
+        "is_demo": bool(user.get("is_demo")),
+        "account_mode": "demo" if user.get("is_demo") else "clinical",
         "email": user.get("email"),
         "country": user.get("country") or "VE",
         "specialty": user.get("specialty") or "Cirugía Cardiovascular",
@@ -448,12 +450,26 @@ def _user_public_dict(
 
 
 def _owner_scope(user: dict[str, Any]) -> int:
-    # Aislamiento estricto: cada médico solo ve, edita y exporta sus propios casos
+    # Aislamiento estricto para TODOS los roles: solo casos propios (cero PHI cruzado)
     return int(user["id"])
 
 
+def _is_demo_user(user: dict[str, Any]) -> bool:
+    return bool(user.get("is_demo"))
+
+
+def _require_not_demo(user: dict[str, Any]) -> None:
+    if _is_demo_user(user):
+        raise AppError(
+            code="DEMO_ACCOUNT",
+            message="Las cuentas QA / Demo no tienen acceso a facturación ni planes.",
+            status_code=403,
+        )
+
+
 async def _get_entitlements(repo: Any, user: dict[str, Any]) -> dict[str, Any]:
-    case_count = await repo.count_active_cases_for_user(int(user["id"]))
+    is_demo = _is_demo_user(user)
+    case_count = await repo.count_active_cases_for_user(int(user["id"]), is_demo=is_demo)
     return compute_user_entitlements(user, case_count)
 
 
@@ -1095,6 +1111,7 @@ async def list_cases(
     mrn_idx = cipher.blind_index(mrn) if mrn else None
     rows = await repo.list_cases(
         owner_user_id=_owner_scope(user),
+        is_demo=_is_demo_user(user),
         branch=branch,
         priority=priority,
         status=status,
@@ -1144,6 +1161,8 @@ async def create_case(
                 "Tu periodo de Prueba de 30 días venció. "
                 "Tus casos siguen accesibles; actualiza tu plan para crear nuevos registros."
             )
+        elif reason == "DEMO_CASE_LIMIT":
+            msg = f"Alcanzaste el límite de {ent['case_limit']} casos del sandbox QA / Demo."
         else:
             msg = (
                 "Tu suscripción venció. Tus casos siguen accesibles; "
@@ -1161,11 +1180,14 @@ async def create_case(
                 "plan_tier": ent["plan_tier"],
             },
         )
+    is_demo = _is_demo_user(user)
     is_medical = payload.management_type == "medico"
     index_date = payload.evaluation_date if is_medical else payload.surgery_date
     if index_date is None:
         index_date = date.today()
-    case_code = await repo.reserve_next_case_code(index_date.year, "CM" if is_medical else "CV")
+    case_code = await repo.reserve_next_case_code(
+        index_date.year, "CM" if is_medical else "CV", is_demo=is_demo
+    )
     raw = payload.model_dump()
 
     db_data = {
@@ -1173,6 +1195,7 @@ async def create_case(
         for k, v in raw.items()
         if k not in {"full_name", "medical_record", "hospital", "evolution_notes"}
     }
+    db_data["is_demo"] = is_demo
     db_data["phi_full_name_enc"] = cipher.encrypt_field(
         payload.full_name, case_code=case_code, field_name="full_name"
     )
@@ -1197,7 +1220,11 @@ async def create_case(
         action="case_create",
         case_code=case_code,
         client_ip_hash=_ip_hash(get_real_client_ip(request)),
-        meta={"branch": payload.branch, "management_type": payload.management_type},
+        meta={
+            "branch": payload.branch,
+            "management_type": payload.management_type,
+            "scope": "demo" if is_demo else "clinical",
+        },
     )
     return JSONResponse(
         status_code=201,
@@ -1213,7 +1240,9 @@ async def get_case(
     user: dict[str, Any] = Depends(require_clinical_auth),
 ) -> JSONResponse:
     repo, cipher = _get_repo_and_cipher(request)
-    row = await repo.get_case_by_code(case_code, owner_user_id=_owner_scope(user))
+    row = await repo.get_case_by_code(
+        case_code, owner_user_id=_owner_scope(user), is_demo=_is_demo_user(user)
+    )
     if row is None:
         raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
     followups_raw = await repo.list_followups_for_case(int(row["id"]))
@@ -1239,7 +1268,9 @@ async def update_case(
     user: dict[str, Any] = Depends(require_clinical_auth),
 ) -> JSONResponse:
     repo, cipher = _get_repo_and_cipher(request)
-    existing = await repo.get_case_by_code(case_code, owner_user_id=_owner_scope(user))
+    existing = await repo.get_case_by_code(
+        case_code, owner_user_id=_owner_scope(user), is_demo=_is_demo_user(user)
+    )
     if existing is None:
         raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
 
@@ -1282,6 +1313,7 @@ async def update_case(
         case_code=cc,
         owner_user_id=_owner_scope(user),
         updates=updates,
+        is_demo=_is_demo_user(user),
     )
     if updated is None:
         raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
@@ -1307,7 +1339,9 @@ async def delete_case(
 ) -> JSONResponse:
     repo, _ = _get_repo_and_cipher(request)
     cc = case_code.strip().upper()
-    ok = await repo.soft_delete_case(case_code=cc, owner_user_id=_owner_scope(user))
+    ok = await repo.soft_delete_case(
+        case_code=cc, owner_user_id=_owner_scope(user), is_demo=_is_demo_user(user)
+    )
     if not ok:
         raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
     await repo.record_audit(
@@ -1331,7 +1365,9 @@ async def upsert_case_followup(
     user: dict[str, Any] = Depends(require_clinical_auth),
 ) -> JSONResponse:
     repo, cipher = _get_repo_and_cipher(request)
-    existing = await repo.get_case_by_code(case_code, owner_user_id=_owner_scope(user))
+    existing = await repo.get_case_by_code(
+        case_code, owner_user_id=_owner_scope(user), is_demo=_is_demo_user(user)
+    )
     if existing is None:
         raise AppError(code="NOT_FOUND", message="Caso clínico no encontrado.", status_code=404)
     cc = str(existing["case_code"])
@@ -1418,6 +1454,7 @@ async def get_clinical_stats(
     ent = await _get_entitlements(repo, user)
     stats = await repo.get_stats(
         owner_user_id=_owner_scope(user),
+        is_demo=_is_demo_user(user),
         branch=branch,
         date_from=date_from,
         date_to=date_to,
@@ -1473,8 +1510,10 @@ async def export_anonymized_dataset(
         )
 
     owner = _owner_scope(user)
+    is_demo = _is_demo_user(user)
     cases = await repo.list_cases_for_export(
         owner_user_id=owner,
+        is_demo=is_demo,
         branch=branch,
         management_type=management_type,
         date_from=date_from,
@@ -1482,35 +1521,42 @@ async def export_anonymized_dataset(
     )
     followups = await repo.list_followups_for_export(
         owner_user_id=owner,
+        is_demo=is_demo,
         branch=branch,
         management_type=management_type,
         date_from=date_from,
         date_to=date_to,
     )
     stamp = datetime.now(UTC).strftime("%Y%m%d")
+    prefix = "cardioasist_demo" if is_demo else "cardioasist_anon"
 
     if format == "xlsx":
         buf = build_xlsx_export(cases, followups)
         media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        filename = f"cardioasist_anon_{stamp}.xlsx"
+        filename = f"{prefix}_{stamp}.xlsx"
     elif format == "zip":
         buf = build_csv_zip_export(cases, followups)
         media_type = "application/zip"
-        filename = f"cardioasist_anon_{stamp}_csv_dict.zip"
+        filename = f"{prefix}_{stamp}_csv_dict.zip"
     elif format == "json":
         buf = build_raw_json_export(cases, followups)
         media_type = "application/json; charset=utf-8"
-        filename = f"cardioasist_backup_{stamp}.json"
+        filename = f"{'cardioasist_demo_backup' if is_demo else 'cardioasist_backup'}_{stamp}.json"
     else:
         buf = build_csv_export(cases, followups)
         media_type = "text/csv; charset=utf-8"
-        filename = f"cardioasist_anon_{stamp}.csv"
+        filename = f"{prefix}_{stamp}.csv"
 
     await repo.record_audit(
         user_id=int(user["id"]),
         action=f"export_{format}",
         client_ip_hash=_ip_hash(get_real_client_ip(request)),
-        meta={"format": format, "cases": len(cases), "followups": len(followups)},
+        meta={
+            "format": format,
+            "cases": len(cases),
+            "followups": len(followups),
+            "scope": "demo" if is_demo else "clinical",
+        },
     )
     headers = {
         **CLINICAL_HEADERS,
@@ -1531,6 +1577,7 @@ async def get_subscription_plans(
     request: Request,
     user: dict[str, Any] = Depends(require_clinical_auth),
 ) -> JSONResponse:
+    _require_not_demo(user)
     cfg: Settings = request.app.state.settings
     repo = request.app.state.cardioasist_repo
     ent = await _get_entitlements(repo, user)
@@ -1552,7 +1599,7 @@ async def get_subscription_pago_movil_info(
     request: Request,
     user: dict[str, Any] = Depends(require_clinical_auth),
 ) -> JSONResponse:
-    del user
+    _require_not_demo(user)
     cfg: Settings = request.app.state.settings
     http_client = getattr(request.app.state, "billing_http_client", None)
     info = await fetch_pago_movil_info(cfg, http_client=http_client)
@@ -1577,6 +1624,7 @@ async def verify_subscription_pago_movil(
     request: Request,
     user: dict[str, Any] = Depends(require_clinical_auth),
 ) -> JSONResponse:
+    _require_not_demo(user)
     cfg: Settings = request.app.state.settings
     repo = request.app.state.cardioasist_repo
     http_client = getattr(request.app.state, "billing_http_client", None)
@@ -1673,6 +1721,7 @@ async def verify_subscription_crypto(
     request: Request,
     user: dict[str, Any] = Depends(require_clinical_auth),
 ) -> JSONResponse:
+    _require_not_demo(user)
     cfg: Settings = request.app.state.settings
     repo = request.app.state.cardioasist_repo
     billing_repo = getattr(request.app.state, "billing_repo", None)

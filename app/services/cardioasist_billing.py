@@ -23,6 +23,7 @@ logger = logging.getLogger("clinical_coding_es.cardioasist_billing")
 EARLY_ADOPTER_MAX_SLOTS = 50
 TRIAL_CASE_LIMIT = 5
 TRIAL_DAYS = 30
+DEMO_CASE_LIMIT = 25
 
 CYCLE_DAYS: dict[str, int] = {
     "monthly": 30,
@@ -138,16 +139,16 @@ def compute_user_entitlements(
     sub_exp_dt = _parse_dt(user.get("subscription_expires_at"))
 
     is_suspended = (not bool(user.get("is_active", True))) or (audit_status == "suspended")
-    is_founder = plan_tier == "founder_courtesy"
+    is_demo = bool(user.get("is_demo")) or plan_tier == "demo"
+    is_founder = plan_tier == "founder_courtesy" and not is_demo
     is_paid_active = (
         plan_tier in {"pro", "early_adopter", "resident"}
         and sub_exp_dt is not None
         and sub_exp_dt > ref_now
     )
-    trial_expired = (
-        plan_tier == "trial" and trial_ends_dt is not None and trial_ends_dt <= ref_now
-    )
+    trial_expired = plan_tier == "trial" and trial_ends_dt is not None and trial_ends_dt <= ref_now
     trial_limit_reached = plan_tier == "trial" and active_case_count >= trial_limit
+    demo_limit_reached = is_demo and int(active_case_count) >= DEMO_CASE_LIMIT
 
     trial_days_remaining: int | None = None
     if plan_tier == "trial" and trial_ends_dt is not None:
@@ -158,6 +159,12 @@ def compute_user_entitlements(
     if is_suspended:
         can_create_case = False
         block_reason = "ACCOUNT_SUSPENDED"
+    elif is_demo:
+        if demo_limit_reached:
+            can_create_case = False
+            block_reason = "DEMO_CASE_LIMIT"
+        else:
+            can_create_case = True
     elif is_founder or is_paid_active:
         can_create_case = True
     elif plan_tier == "trial":
@@ -173,18 +180,25 @@ def compute_user_entitlements(
         can_create_case = False
         block_reason = "SUBSCRIPTION_EXPIRED"
 
-    has_full_features = (not is_suspended) and (is_founder or is_paid_active)
+    has_full_features = (not is_suspended) and (is_demo or is_founder or is_paid_active)
 
     return {
         "plan_tier": plan_tier,
         "billing_cycle": billing_cycle,
         "audit_status": audit_status,
         "is_early_adopter": is_early_adopter,
+        "is_demo": is_demo,
+        "is_sandbox": is_demo,
+        "role": str(user.get("role") or "surgeon"),
         "is_founder": is_founder,
         "is_paid_active": is_paid_active,
         "is_suspended": is_suspended,
         "case_count": int(active_case_count),
-        "case_limit": None if (is_founder or is_paid_active) else trial_limit,
+        "case_limit": (
+            DEMO_CASE_LIMIT
+            if is_demo
+            else (None if (is_founder or is_paid_active) else trial_limit)
+        ),
         "trial_ends_at": trial_ends_dt.isoformat() if trial_ends_dt else None,
         "trial_days_remaining": trial_days_remaining,
         "subscription_expires_at": sub_exp_dt.isoformat() if sub_exp_dt else None,
@@ -217,10 +231,7 @@ def resolve_checkout_price(
     slots_left = max(0, int(max_early_slots) - int(early_adopter_used))
 
     if req == "resident":
-        if (
-            user.get("audit_status") != "resident_verified"
-            and user.get("plan_tier") != "resident"
-        ):
+        if user.get("audit_status") != "resident_verified" and user.get("plan_tier") != "resident":
             raise InvalidParameterError(
                 "La tarifa Residente / Fellow requiere validación previa de constancia en /ops/."
             )

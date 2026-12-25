@@ -76,15 +76,35 @@ trial: "Prueba",
 early_adopter: "Early Adopter",
 pro: "Pro",
 resident: "Residente",
+demo: "Demo (QA)",
 })[tier] || tier;
 }
 function syncPlanUi() {
 const ent = (clinState.user && clinState.user.entitlements) || null;
 const strip = $("plan-strip");
 const banner = $("upgrade-banner");
+const demoBanner = $("demo-banner");
+const isDemo = Boolean(clinState.user && clinState.user.is_demo) || (ent && ent.plan_tier === "demo");
+if (demoBanner) demoBanner.hidden = !(clinState.active && isDemo);
 if (!clinState.active || !ent) {
 if (strip) strip.hidden = true;
 if (banner) banner.hidden = true;
+return;
+}
+if (isDemo) {
+if (strip) {
+strip.hidden = false;
+$("plan-strip-text").textContent = `Demo (QA) · ${ent.case_count} casos de prueba`;
+$("open-upgrade-btn").hidden = true;
+}
+if (banner) banner.hidden = true;
+$("upgrade-panel").hidden = true;
+$("export-xlsx-btn").textContent = "Exportar .xlsx (Demo)";
+$("export-zip-btn").textContent = "CSV + Diccionario (.zip)";
+const demoNote = $("stats-plan-note");
+if (demoNote) {
+demoNote.textContent = "Modo QA / Demo: datos de prueba aislados; no afectan estadísticas ni contadores clínicos.";
+}
 return;
 }
 const isTrial = ent.plan_tier === "trial";
@@ -118,6 +138,7 @@ note.textContent = sciLock
 }
 }
 async function openUpgradePanel() {
+if (clinState.user && clinState.user.is_demo) return;
 $("upgrade-panel").hidden = false;
 $("upgrade-feedback").hidden = true;
 try {

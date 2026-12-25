@@ -62,6 +62,7 @@ class FakeCardioAsistRepo:
         license_number: str | None = None,
         trial_ends_at: str | None = None,
         is_early_adopter: bool = False,
+        is_demo: bool = False,
         komodo_username: str | None = None,
         komodo_phone: str | None = None,
     ) -> dict[str, Any]:
@@ -84,6 +85,7 @@ class FakeCardioAsistRepo:
             "plan_tier": plan_tier,
             "billing_cycle": None,
             "is_early_adopter": is_early_adopter,
+            "is_demo": is_demo,
             "trial_case_limit": 5,
             "trial_ends_at": trial_ends_at,
             "subscription_expires_at": None,
@@ -115,9 +117,7 @@ class FakeCardioAsistRepo:
                 return dict(u)
         return None
 
-    async def get_user_by_license(
-        self, country: str, license_number: str
-    ) -> dict[str, Any] | None:
+    async def get_user_by_license(self, country: str, license_number: str) -> dict[str, Any] | None:
         import re
 
         norm = re.sub(r"[^A-Za-z0-9]", "", license_number).upper()
@@ -136,8 +136,10 @@ class FakeCardioAsistRepo:
         for u in self.users.values():
             if phone and u.get("komodo_phone") == phone.strip():
                 return dict(u)
-            if username and u.get("komodo_username") and (
-                str(u["komodo_username"]).lower() == username.strip().lower()
+            if (
+                username
+                and u.get("komodo_username")
+                and (str(u["komodo_username"]).lower() == username.strip().lower())
             ):
                 return dict(u)
         return None
@@ -149,6 +151,7 @@ class FakeCardioAsistRepo:
             "id": uid,
             "is_active": True,
             "is_early_adopter": False,
+            "is_demo": False,
             "billing_cycle": None,
             "subscription_expires_at": None,
             "audit_notes": None,
@@ -161,11 +164,15 @@ class FakeCardioAsistRepo:
         self.users[uid] = rec
         return {k: v for k, v in rec.items() if k != "password_hash"}
 
-    async def count_active_cases_for_user(self, user_id: int) -> int:
+    async def count_active_cases_for_user(
+        self, user_id: int, *, is_demo: bool | None = None
+    ) -> int:
         return sum(
             1
             for c in self.cases.values()
-            if c["owner_user_id"] == int(user_id) and c.get("deleted_at") is None
+            if c["owner_user_id"] == int(user_id)
+            and c.get("deleted_at") is None
+            and (is_demo is None or bool(c.get("is_demo")) == bool(is_demo))
         )
 
     async def count_early_adopters(self) -> int:
@@ -181,7 +188,8 @@ class FakeCardioAsistRepo:
             if plan_tier and u.get("plan_tier") != plan_tier:
                 continue
             item = {k: v for k, v in u.items() if k != "password_hash"}
-            item["case_count"] = await self.count_active_cases_for_user(u["id"])
+            item["case_count"] = await self.count_active_cases_for_user(u["id"], is_demo=False)
+            item["demo_case_count"] = await self.count_active_cases_for_user(u["id"], is_demo=True)
             out.append(item)
         return out
 
@@ -312,12 +320,16 @@ class FakeCardioAsistRepo:
         if user_id in self.users:
             self.users[user_id]["last_login_at"] = datetime.now(UTC).isoformat()
 
-    async def reserve_next_case_code(self, year: int, prefix: str = "CV") -> str:
-        prefix = "CM" if str(prefix).upper() == "CM" else "CV"
-        key = (prefix, int(year))
+    async def reserve_next_case_code(
+        self, year: int, prefix: str = "CV", is_demo: bool = False
+    ) -> str:
+        prefix = "CM" if str(prefix).upper() in {"CM", "QA-CM"} else "CV"
+        is_demo = bool(is_demo)
+        key = (prefix, int(year), is_demo)
         n = self._counters.get(key, 0) + 1
         self._counters[key] = n
-        return f"{prefix}-{int(year):04d}-{n:04d}"
+        code_prefix = f"QA-{prefix}" if is_demo else prefix
+        return f"{code_prefix}-{int(year):04d}-{n:04d}"
 
     async def create_case(
         self, *, case_code: str, owner_user_id: int, data: dict[str, Any]
@@ -335,6 +347,7 @@ class FakeCardioAsistRepo:
             "id": cid,
             "case_code": case_code,
             "owner_user_id": owner_user_id,
+            "is_demo": bool(data.get("is_demo", False)),
             "management_type": data.get("management_type") or "quirurgico",
             "surgery_date": sdate.isoformat() if isinstance(sdate, date) else sdate,
             "evaluation_date": edate.isoformat() if isinstance(edate, date) else edate,
@@ -345,12 +358,18 @@ class FakeCardioAsistRepo:
         return dict(row)
 
     async def get_case_by_code(
-        self, case_code: str, *, owner_user_id: int | None = None
+        self,
+        case_code: str,
+        *,
+        owner_user_id: int | None = None,
+        is_demo: bool | None = None,
     ) -> dict[str, Any] | None:
         row = self.cases.get(case_code.strip().upper())
         if not row or row.get("deleted_at") is not None:
             return None
         if owner_user_id is not None and row["owner_user_id"] != owner_user_id:
+            return None
+        if is_demo is not None and bool(row.get("is_demo")) != bool(is_demo):
             return None
         return dict(row)
 
@@ -358,6 +377,7 @@ class FakeCardioAsistRepo:
         self,
         *,
         owner_user_id: int | None = None,
+        is_demo: bool | None = None,
         branch: str | None = None,
         priority: str | None = None,
         status: str | None = None,
@@ -373,6 +393,8 @@ class FakeCardioAsistRepo:
             if row.get("deleted_at") is not None:
                 continue
             if owner_user_id is not None and row["owner_user_id"] != owner_user_id:
+                continue
+            if is_demo is not None and bool(row.get("is_demo")) != bool(is_demo):
                 continue
             if branch and row["branch"] != branch:
                 continue
@@ -393,22 +415,37 @@ class FakeCardioAsistRepo:
         return out[offset : offset + limit]
 
     async def update_case(
-        self, *, case_code: str, owner_user_id: int | None, updates: dict[str, Any]
+        self,
+        *,
+        case_code: str,
+        owner_user_id: int | None,
+        updates: dict[str, Any],
+        is_demo: bool | None = None,
     ) -> dict[str, Any] | None:
         row = self.cases.get(case_code.strip().upper())
         if not row or row.get("deleted_at") is not None:
             return None
         if owner_user_id is not None and row["owner_user_id"] != owner_user_id:
             return None
+        if is_demo is not None and bool(row.get("is_demo")) != bool(is_demo):
+            return None
         for k, v in updates.items():
             row[k] = v.isoformat() if isinstance(v, date) else v
         return dict(row)
 
-    async def soft_delete_case(self, *, case_code: str, owner_user_id: int | None) -> bool:
+    async def soft_delete_case(
+        self,
+        *,
+        case_code: str,
+        owner_user_id: int | None,
+        is_demo: bool | None = None,
+    ) -> bool:
         row = self.cases.get(case_code.strip().upper())
         if not row or row.get("deleted_at") is not None:
             return False
         if owner_user_id is not None and row["owner_user_id"] != owner_user_id:
+            return False
+        if is_demo is not None and bool(row.get("is_demo")) != bool(is_demo):
             return False
         row["deleted_at"] = datetime.now(UTC).isoformat()
         return True
@@ -480,12 +517,17 @@ class FakeCardioAsistRepo:
         self,
         *,
         owner_user_id: int | None = None,
+        is_demo: bool | None = None,
         branch: str | None = None,
         date_from: date | None = None,
         date_to: date | None = None,
     ) -> dict[str, Any]:
         all_rows = await self.list_cases(
-            owner_user_id=owner_user_id, branch=branch, date_from=date_from, date_to=date_to
+            owner_user_id=owner_user_id,
+            is_demo=is_demo,
+            branch=branch,
+            date_from=date_from,
+            date_to=date_to,
         )
         rows = [r for r in all_rows if r.get("management_type", "quirurgico") == "quirurgico"]
         med_rows = [r for r in all_rows if r.get("management_type") == "medico"]
@@ -592,6 +634,7 @@ class FakeCardioAsistRepo:
         self,
         *,
         owner_user_id: int | None = None,
+        is_demo: bool | None = None,
         branch: str | None = None,
         management_type: str | None = None,
         date_from: date | None = None,
@@ -600,6 +643,7 @@ class FakeCardioAsistRepo:
         allowed_cols = [c.strip() for c in _EXPORT_CASE_SQL_COLUMNS.split(",")]
         rows = await self.list_cases(
             owner_user_id=owner_user_id,
+            is_demo=is_demo,
             branch=branch,
             management_type=management_type,
             date_from=date_from,
@@ -611,6 +655,7 @@ class FakeCardioAsistRepo:
         self,
         *,
         owner_user_id: int | None = None,
+        is_demo: bool | None = None,
         branch: str | None = None,
         management_type: str | None = None,
         date_from: date | None = None,
@@ -620,6 +665,7 @@ class FakeCardioAsistRepo:
             r["id"]: r
             for r in await self.list_cases(
                 owner_user_id=owner_user_id,
+                is_demo=is_demo,
                 branch=branch,
                 management_type=management_type,
                 date_from=date_from,
@@ -672,6 +718,7 @@ def _build_test_app() -> tuple[Any, FakeCardioAsistRepo, PhiCipher]:
         cardioasist_clinical_session_secret="clinical_hmac_secret_32b_value",
         cardioasist_phi_key=phi_key,
         cardioasist_cookie_secure=True,
+        komodo_sso_secret="sso_test_secret_32b_value_for_tests",
     )
     coding = CodingService(
         cie10_repo=FakeCie10Repo(),

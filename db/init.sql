@@ -224,7 +224,7 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_users (
     username                text NOT NULL UNIQUE,
     display_name            text NOT NULL,
     role                    text NOT NULL DEFAULT 'surgeon'
-                            CHECK (role IN ('surgeon', 'researcher', 'admin', 'superadmin')),
+                            CHECK (role IN ('surgeon', 'researcher', 'admin', 'superadmin', 'qa_demo')),
     password_hash           text NOT NULL,
     linked_api_key_id       bigint REFERENCES public.api_keys(id) ON DELETE SET NULL,
     is_active               boolean NOT NULL DEFAULT true,
@@ -236,10 +236,11 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_users (
     audit_status            text NOT NULL DEFAULT 'pending_audit'
                             CHECK (audit_status IN ('pending_audit', 'approved', 'resident_verified', 'suspended')),
     plan_tier               text NOT NULL DEFAULT 'trial'
-                            CHECK (plan_tier IN ('founder_courtesy', 'trial', 'resident', 'early_adopter', 'pro')),
+                            CHECK (plan_tier IN ('founder_courtesy', 'trial', 'resident', 'early_adopter', 'pro', 'demo')),
     billing_cycle           text
                             CHECK (billing_cycle IS NULL OR billing_cycle IN ('monthly', 'annual')),
     is_early_adopter        boolean NOT NULL DEFAULT false,
+    is_demo                 boolean NOT NULL DEFAULT false,
     trial_case_limit        integer NOT NULL DEFAULT 5 CHECK (trial_case_limit >= 0),
     trial_ends_at           timestamptz,
     subscription_expires_at timestamptz,
@@ -248,7 +249,11 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_users (
     komodo_phone            text,
     last_login_at           timestamptz,
     created_at              timestamptz NOT NULL DEFAULT now(),
-    updated_at              timestamptz NOT NULL DEFAULT now()
+    updated_at              timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT chk_ca_users_demo_scope CHECK (
+        (is_demo AND role = 'qa_demo' AND plan_tier = 'demo')
+        OR (NOT is_demo AND role <> 'qa_demo' AND plan_tier <> 'demo')
+    )
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ca_users_email_lower
@@ -311,16 +316,18 @@ CREATE INDEX IF NOT EXISTS idx_ca_subs_created
     ON public.cardioasist_subscriptions (created_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.cardioasist_case_counters (
+    is_demo    boolean NOT NULL DEFAULT false,
     prefix     text NOT NULL DEFAULT 'CV',
     case_year  smallint NOT NULL,
     last_seq   integer NOT NULL DEFAULT 0 CHECK (last_seq >= 0),
-    PRIMARY KEY (prefix, case_year)
+    PRIMARY KEY (is_demo, prefix, case_year)
 );
 
 CREATE TABLE IF NOT EXISTS public.cardioasist_cases (
     id                         bigserial PRIMARY KEY,
     case_code                  text NOT NULL UNIQUE,
     owner_user_id              bigint NOT NULL REFERENCES public.cardioasist_users(id),
+    is_demo                    boolean NOT NULL DEFAULT false,
     record_status              text NOT NULL DEFAULT 'draft'
                                CHECK (record_status IN ('draft', 'completed', 'archived')),
     phi_full_name_enc          text NOT NULL,
@@ -412,11 +419,19 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_cases (
     CONSTRAINT chk_ca_cases_surgical_fields CHECK (
         management_type = 'quirurgico'
         OR evaluation_date IS NOT NULL
+    ),
+    CONSTRAINT chk_ca_cases_demo_code CHECK (
+        (is_demo = false AND case_code NOT LIKE 'QA-%')
+        OR (is_demo = true AND case_code LIKE 'QA-%')
     )
 );
 
 CREATE INDEX IF NOT EXISTS idx_ca_cases_mgmt
     ON public.cardioasist_cases (owner_user_id, management_type) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_ca_cases_demo_owner
+    ON public.cardioasist_cases (is_demo, owner_user_id) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_ca_cases_owner_demo_date
+    ON public.cardioasist_cases (owner_user_id, is_demo, surgery_date DESC) WHERE deleted_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_ca_cases_owner_date
     ON public.cardioasist_cases (owner_user_id, surgery_date DESC) WHERE deleted_at IS NULL;
