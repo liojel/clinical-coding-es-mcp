@@ -23,6 +23,14 @@ from app.services.crypto_billing import hash_api_key
 router = APIRouter(tags=["CardioAsist PWA"])
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "cardioasist"
+ASSIST_STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "cardioasist-assist"
+
+ALLOWED_ASSIST_ASSETS: dict[str, str] = {
+    "fab.js": "application/javascript; charset=utf-8",
+    "fab.css": "text/css; charset=utf-8",
+    "widget.js": "application/javascript; charset=utf-8",
+    "widget.css": "text/css; charset=utf-8",
+}
 
 ALLOWED_ASSETS: dict[str, str] = {
     "index.html": "text/html; charset=utf-8",
@@ -256,6 +264,22 @@ async def cardioasist_redirect() -> RedirectResponse:
 @router.api_route("/cardioasist/", methods=["GET", "HEAD"], include_in_schema=False)
 async def cardioasist_index() -> FileResponse:
     return _serve_asset("index.html")
+
+
+@router.api_route(
+    "/cardioasist/assist/{filename}", methods=["GET", "HEAD"], include_in_schema=False
+)
+async def cardioasist_assist_asset(filename: str) -> FileResponse:
+    """Sirve el disparador FAB y el bundle diferido del Asistente IA (CSP 'self')."""
+    media_type = ALLOWED_ASSIST_ASSETS.get(filename)
+    if media_type is None:
+        raise AppError(code="NOT_FOUND", message="Recurso no encontrado.", status_code=404)
+    target = (ASSIST_STATIC_DIR / filename).resolve()
+    if ASSIST_STATIC_DIR.resolve() not in target.parents or not target.is_file():
+        raise AppError(code="NOT_FOUND", message="Recurso no encontrado.", status_code=404)
+    headers = dict(PWA_SECURITY_HEADERS)
+    headers["Cache-Control"] = "no-cache, must-revalidate, max-age=0"
+    return FileResponse(path=str(target), media_type=media_type, headers=headers)
 
 
 @router.api_route("/cardioasist/{asset:path}", methods=["GET", "HEAD"], include_in_schema=False)

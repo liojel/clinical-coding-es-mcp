@@ -349,6 +349,7 @@ async def pricing_page(request: Request) -> HTMLResponse:
       }}
     }});
   </script>
+  <script src="/cardioasist/assist/fab.js?v=13" defer></script>
 </body>
 </html>"""
     return HTMLResponse(content=page)

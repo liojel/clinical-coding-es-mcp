@@ -53,6 +53,7 @@ from app.security import (
     verify_admin_session,
     verify_cardioasist_session,
 )
+from app.services.cardioasist_assist import AssistRateLimiter, CardioAssistEngine
 from app.services.cima_service import CimaService
 from app.services.coding_service import CodingService
 from app.services.crypto_billing import hash_api_key
@@ -422,6 +423,13 @@ def create_app(
     app.state.billing_http_client = billing_http_client
     app.state.cardioasist_repo = resolved_cardioasist_repo
     app.state.phi_cipher = resolved_phi_cipher
+    app.state.assist_engine = CardioAssistEngine(cfg)
+    app.state.assist_limiter = AssistRateLimiter(
+        per_min=cfg.assist_rate_limit_per_min,
+        per_day=cfg.assist_rate_limit_per_day,
+        global_per_day=cfg.assist_global_limit_per_day,
+        max_buckets=cfg.rate_limit_max_buckets,
+    )
 
     if cfg.parsed_cors_origins:
         app.add_middleware(
@@ -454,6 +462,7 @@ def create_app(
             or path.startswith("/v1/cardioasist/cie10/")
             or path == "/v1/cardioasist/stats"
             or path == "/v1/cardioasist/export"
+            or path.startswith("/v1/cardioasist/assist/")
         )
         is_tracked_route = (
             request.method != "OPTIONS"

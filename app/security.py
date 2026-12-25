@@ -536,7 +536,15 @@ def verify_clinical_session(token: str | None, secret: str) -> dict[str, Any] | 
     if (
         uid <= 0
         or not usr
-        or role not in {"surgeon", "researcher", "admin", "superadmin", "qa_demo"}
+        or role
+        not in {
+            "surgeon",
+            "researcher",
+            "admin",
+            "superadmin",
+            "qa_demo",
+            "directora_medica",
+        }
     ):
         return None
     if exp <= int(time.time()):

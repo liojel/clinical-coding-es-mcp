@@ -26,9 +26,7 @@ class Settings(BaseSettings):
     app_version: str = "0.3.0"
     log_level: str = "INFO"
 
-    database_url: str = (
-        "postgresql+psycopg://clinical_user:changeme@komodo-db:5432/clinical_coding"
-    )
+    database_url: str = "postgresql+psycopg://clinical_user:changeme@komodo-db:5432/clinical_coding"
 
     # WHO ICD-API (CIE-11 en español)
     who_icd11_mode: Literal["remote", "local"] = "remote"
@@ -131,6 +129,16 @@ class Settings(BaseSettings):
     cardioasist_trial_days: int = 30
     cardioasist_early_adopter_max_slots: int = 50
 
+    # Asistente IA CardioAsist (multi-llave en .env, sin exponer secretos)
+    gemini_api_key: str = ""
+    groq_api_key: str = ""
+    assist_gemini_model: str = "gemini-2.5-flash"
+    assist_groq_model: str = "openai/gpt-oss-120b"
+    assist_timeout_seconds: float = 15.0
+    assist_rate_limit_per_min: int = 5
+    assist_rate_limit_per_day: int = 30
+    assist_global_limit_per_day: int = 500
+
     notice: str = DEFAULT_NOTICE
 
     @property
@@ -152,11 +160,7 @@ class Settings(BaseSettings):
 
     @property
     def parsed_bsc_rpc_urls(self) -> list[str]:
-        return [
-            item.strip()
-            for item in self.pay_bsc_rpc_urls.split(",")
-            if item.strip()
-        ]
+        return [item.strip() for item in self.pay_bsc_rpc_urls.split(",") if item.strip()]
 
 
 @lru_cache

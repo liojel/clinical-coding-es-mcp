@@ -903,7 +903,10 @@ class AdminClinicalUserPatch(BaseModel):
     audit_status: Literal["pending_audit", "approved", "resident_verified", "suspended"] | None = (
         None
     )
-    role: Literal["surgeon", "researcher", "admin", "superadmin", "qa_demo"] | None = None
+    role: (
+        Literal["surgeon", "researcher", "admin", "superadmin", "qa_demo", "directora_medica"]
+        | None
+    ) = None
     is_demo: bool | None = None
     plan_tier: (
         Literal["founder_courtesy", "trial", "resident", "early_adopter", "pro", "demo"] | None

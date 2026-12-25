@@ -29,6 +29,16 @@ from app.security import (
     verify_cardioasist_session,
     verify_clinical_session,
 )
+from app.services.cardioasist_assist import (
+    ASSIST_DISCLAIMER,
+    ASSIST_PHI_NOTICE,
+    SUPPORT_WHATSAPP_DISPLAY,
+    SUPPORT_WHATSAPP_URL,
+    detect_phi,
+    fallback_reply,
+    guard_assistant_output,
+    is_hostile_prompt,
+)
 from app.services.cardioasist_billing import (
     CARDIOASIST_PLANS,
     CYCLE_DAYS,
@@ -1794,5 +1804,260 @@ async def verify_subscription_crypto(
     return JSONResponse(
         status_code=200,
         content={"activated": True, "subscription": sub, "entitlements": ent},
+        headers=CLINICAL_HEADERS,
+    )
+
+
+# ----------------------------------------------------------------------
+# Asistente IA CardioAsist (Zero-PHI, rate limit y menú contextual)
+# ----------------------------------------------------------------------
+class AssistChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=800)
+
+
+ASSIST_HIDDEN_PRICING_ROLES = frozenset({"directora_medica", "superadmin"})
+ASSIST_PWA_VERSION = "cardioasist-shell-v13"
+
+
+async def _resolve_clinical_user(request: Request) -> dict[str, Any] | None:
+    cfg: Settings = request.app.state.settings
+    repo = getattr(request.app.state, "cardioasist_repo", None)
+    if repo is None:
+        return None
+    cookie_val = request.cookies.get(CARDIOASIST_CLINICAL_COOKIE)
+    if not cookie_val:
+        return None
+    secret = resolve_clinical_session_secret(cfg.cardioasist_clinical_session_secret, cfg.api_key)
+    if not secret:
+        return None
+    claims = verify_clinical_session(cookie_val, secret)
+    if claims is None:
+        return None
+    user = await repo.get_user_by_id(int(claims["user_id"]))
+    if (
+        user is None
+        or not user.get("is_active")
+        or str(user.get("audit_status") or "") == "suspended"
+    ):
+        return None
+    return user
+
+
+async def _resolve_colleague_session(request: Request) -> dict[str, Any] | None:
+    cfg: Settings = request.app.state.settings
+    repo = getattr(request.app.state, "billing_repo", None)
+    cookie_val = request.cookies.get(CARDIOASIST_SESSION_COOKIE)
+    if not cookie_val or repo is None:
+        return None
+    secret = resolve_session_secret(cfg.cardioasist_session_secret, cfg.api_key)
+    if not secret:
+        return None
+    claims = verify_cardioasist_session(cookie_val, secret)
+    if claims is None:
+        return None
+    status = await repo.get_api_key_by_id(int(claims["api_key_id"]))
+    if (
+        status is None
+        or not status.get("is_active")
+        or _is_expired_iso(str(status.get("expires_at") or ""))
+    ):
+        return None
+    return status
+
+
+def _assist_menu(*, clinical: bool, show_pricing: bool) -> list[dict[str, Any]]:
+    whatsapp_item = {
+        "id": "whatsapp",
+        "label": "Soporte WhatsApp" if clinical else "WhatsApp Soporte",
+        "action": "whatsapp",
+        "url": SUPPORT_WHATSAPP_URL,
+    }
+    if not clinical:
+        return [
+            {"id": "assistant", "label": "Asistente IA", "action": "chat"},
+            {"id": "demo", "label": "Probar Modo QA / Demo", "action": "demo"},
+            {"id": "guide", "label": "Guía Rápida & FAQ", "action": "guide"},
+            whatsapp_item,
+        ]
+    items: list[dict[str, Any]] = [
+        {"id": "assistant", "label": "Asistente IA (Guía y Codificación)", "action": "chat"},
+        {"id": "guide", "label": "Guía Rápida & FAQ", "action": "guide"},
+        {"id": "report", "label": "Reportar incidencia / Sugerencia", "action": "report"},
+        whatsapp_item,
+    ]
+    if show_pricing:
+        items.append(
+            {
+                "id": "pricing",
+                "label": "Planes y Activación",
+                "action": "link",
+                "url": "/pricing",
+            }
+        )
+    return items
+
+
+def _assist_config_payload(
+    *,
+    context: str,
+    is_demo: bool,
+    role: str | None,
+    show_pricing: bool,
+    notice: str,
+) -> dict[str, Any]:
+    clinical = context == "clinical"
+    return {
+        "context": context,
+        "is_demo": is_demo,
+        "role": role,
+        "show_pricing": show_pricing,
+        "menu": _assist_menu(clinical=clinical, show_pricing=show_pricing),
+        "whatsapp": {
+            "display": SUPPORT_WHATSAPP_DISPLAY,
+            "url": SUPPORT_WHATSAPP_URL,
+        },
+        "disclaimer": ASSIST_DISCLAIMER,
+        "phi_notice": ASSIST_PHI_NOTICE,
+        "pwa_version": ASSIST_PWA_VERSION,
+        "notice": notice,
+    }
+
+
+@router.get("/v1/cardioasist/assist/config")
+async def cardioasist_assist_config(request: Request) -> JSONResponse:
+    """Menú contextual y visibilidad de Planes según sesión real (nunca confía en el cliente)."""
+    cfg: Settings = request.app.state.settings
+    user = await _resolve_clinical_user(request)
+    if user is not None:
+        repo = getattr(request.app.state, "cardioasist_repo", None)
+        ent = await _get_entitlements(repo, user) if repo is not None else {}
+        role = str(user.get("role") or "surgeon")
+        is_demo = _is_demo_user(user)
+        active_sub = bool(ent.get("is_paid_active") or ent.get("is_founder"))
+        show_pricing = role not in ASSIST_HIDDEN_PRICING_ROLES and (is_demo or not active_sub)
+        return JSONResponse(
+            status_code=200,
+            content=_assist_config_payload(
+                context="clinical",
+                is_demo=is_demo,
+                role=role,
+                show_pricing=show_pricing,
+                notice=cfg.notice,
+            ),
+            headers=CLINICAL_HEADERS,
+        )
+
+    colleague = await _resolve_colleague_session(request)
+    if colleague is not None:
+        return JSONResponse(
+            status_code=200,
+            content=_assist_config_payload(
+                context="clinical",
+                is_demo=False,
+                role="colleague",
+                show_pricing=False,
+                notice=cfg.notice,
+            ),
+            headers=CLINICAL_HEADERS,
+        )
+
+    return JSONResponse(
+        status_code=200,
+        content=_assist_config_payload(
+            context="public",
+            is_demo=False,
+            role=None,
+            show_pricing=True,
+            notice=cfg.notice,
+        ),
+        headers=CLINICAL_HEADERS,
+    )
+
+
+@router.post("/v1/cardioasist/assist/chat")
+async def cardioasist_assist_chat(
+    payload: AssistChatRequest,
+    request: Request,
+) -> JSONResponse:
+    """Chat guiado con Zero-PHI, AI Shield, rate limit y output guard (sin guardar prompts)."""
+    cfg: Settings = request.app.state.settings
+    if not _is_allowed_origin(request, cfg):
+        raise AppError(
+            code="CSRF_ORIGIN_DENIED",
+            message="Origen no autorizado.",
+            status_code=403,
+        )
+
+    user = await _resolve_clinical_user(request)
+    limiter = getattr(request.app.state, "assist_limiter", None)
+    if limiter is not None:
+        bucket_key = (
+            f"user:{int(user['id'])}" if user is not None else f"ip:{get_real_client_ip(request)}"
+        )
+        allowed, reason, retry_after = limiter.check_and_record(bucket_key)
+        if not allowed:
+            messages = {
+                "ASSIST_DAILY_LIMIT": (
+                    "Alcanzaste el límite diario del asistente (30/día). Intenta mañana."
+                ),
+                "ASSIST_GLOBAL_LIMIT": (
+                    "El asistente alcanzó su cupo global diario. Intenta más tarde."
+                ),
+                "ASSIST_RATE_LIMITED": (
+                    "Demasiadas consultas seguidas (5/min). Espera unos segundos."
+                ),
+            }
+            code = reason or "ASSIST_RATE_LIMITED"
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "error": {
+                        "code": code,
+                        "message": messages.get(code, "Límite de uso alcanzado."),
+                        "details": {"retry_after_seconds": int(retry_after)},
+                    },
+                    "notice": cfg.notice,
+                },
+                headers={**CLINICAL_HEADERS, "Retry-After": str(max(1, int(retry_after)))},
+            )
+
+    message = payload.message.strip()
+    if not message:
+        raise AppError(
+            code="ASSIST_EMPTY",
+            message="Escribe una consulta breve para el asistente.",
+            status_code=400,
+        )
+    if detect_phi(message):
+        raise AppError(
+            code="PHI_DETECTED",
+            message=(
+                "No ingreses nombres, cédulas, teléfonos ni correos de pacientes. "
+                "Reformula tu consulta sin datos identificables."
+            ),
+            status_code=400,
+        )
+    if is_hostile_prompt(message):
+        raise AppError(
+            code="ASSIST_PROMPT_BLOCKED",
+            message="No puedo procesar esa solicitud. Reformula tu consulta sobre CardioAsist.",
+            status_code=400,
+        )
+
+    context = "clinical" if user is not None else "public"
+    engine = getattr(request.app.state, "assist_engine", None)
+    if engine is None:
+        reply = fallback_reply(message, context)
+    else:
+        reply = await engine.generate(message, context)
+    return JSONResponse(
+        status_code=200,
+        content={
+            "reply": guard_assistant_output(reply),
+            "context": context,
+            "disclaimer": ASSIST_DISCLAIMER,
+            "phi_notice": ASSIST_PHI_NOTICE,
+            "notice": cfg.notice,
+        },
         headers=CLINICAL_HEADERS,
     )
