@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     # AEMPS CIMA (medicamentos España — API REST pública gratuita con caché PG)
     cima_base_url: str = "https://cima.aemps.es/cima/rest"
     cima_timeout_seconds: float = 10.0
-    cima_cache_ttl_search_hours: int = 24
+    cima_cache_ttl_search_hours: int = 72
     cima_cache_ttl_detail_hours: int = 72
     cima_cache_ttl_ft_hours: int = 168
     cima_default_source: str = (

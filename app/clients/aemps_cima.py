@@ -225,7 +225,7 @@ class AempsCimaClient:
         base_url: str = "https://cima.aemps.es/cima/rest",
         timeout_seconds: float = 10.0,
         cache_repo: CimaCacheProtocol | None = None,
-        ttl_search_hours: int = 24,
+        ttl_search_hours: int = 72,
         ttl_detail_hours: int = 72,
         ttl_ft_hours: int = 168,
         http_client: httpx.AsyncClient | None = None,
