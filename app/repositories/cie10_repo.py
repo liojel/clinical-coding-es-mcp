@@ -100,6 +100,27 @@ class Cie10Repository:
         except SQLAlchemyError as exc:
             raise DatabaseUnavailableError() from exc
 
+    @staticmethod
+    def _merge_results(
+        primary: list[dict[str, Any]],
+        extra: list[dict[str, Any]],
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        merged: dict[str, dict[str, Any]] = {}
+        for row in [*primary, *extra]:
+            code = str(row["code"])
+            if code not in merged:
+                merged[code] = row
+        ordered = sorted(
+            merged.values(),
+            key=lambda row: (
+                -float(row.get("score", 0.0)),
+                0 if row.get("billable") else 1,
+                str(row["code"]),
+            ),
+        )
+        return ordered[:limit]
+
     async def search(
         self,
         query: str,
@@ -108,11 +129,11 @@ class Cie10Repository:
         billable_only: bool = False,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
-        """Búsqueda híbrida: código exacto/prefijo + FTS es_unaccent + trigramas pg_trgm."""
+        """Búsqueda híbrida en dos fases: código/FTS y fallback trigram."""
         cleaned_query = query.strip()
         compact_query = normalize_code_compact(cleaned_query)
 
-        stmt = text(
+        phase1_stmt = text(
             """
             WITH params AS (
                 SELECT
@@ -130,19 +151,10 @@ class Cie10Repository:
                         WHERE char_length(t) >= 4
                     ) AS q_prefixes
             ),
-            scored AS (
+            branch AS (
                 SELECT
-                    c.code,
-                    c.code_type,
-                    c.title,
-                    c.billable,
-                    c.parent_code,
-                    c.chapter,
-                    c.section,
-                    c.requires_seventh_char,
-                    c.excludes1,
-                    c.edition,
-                    c.source,
+                    c.code, c.code_type, c.title, c.billable, c.parent_code, c.chapter,
+                    c.section, c.requires_seventh_char, c.excludes1, c.edition, c.source,
                     LEAST(
                         1.0,
                         CASE
@@ -162,35 +174,156 @@ class Cie10Repository:
                 FROM public.cie10_codes c
                 CROSS JOIN params p
                 WHERE c.code_type = :code_type
-                  AND (:billable_only = false OR c.billable = true)
-                  AND (
-                      c.code_compact = p.q_compact
-                      OR (char_length(p.q_compact) >= 2 AND c.code_compact LIKE p.q_compact || '%')
-                      OR c.search_tsv @@ p.q_ts
-                      OR similarity(c.search_text_norm, p.q_norm) >= 0.15
-                  )
+                  AND c.code_compact = p.q_compact
+                UNION ALL
+                SELECT
+                    c.code, c.code_type, c.title, c.billable, c.parent_code, c.chapter,
+                    c.section, c.requires_seventh_char, c.excludes1, c.edition, c.source,
+                    LEAST(
+                        1.0,
+                        CASE
+                            WHEN c.code_compact = p.q_compact THEN 1.0
+                            WHEN c.code_compact LIKE p.q_compact || '%' THEN 0.90
+                            ELSE 0.0
+                        END
+                        + (0.60 * ts_rank_cd(c.search_tsv, p.q_ts))
+                        + (0.40 * similarity(c.search_text_norm, p.q_norm))
+                        + (0.50 * COALESCE((
+                            SELECT count(*) FILTER (
+                                WHERE c.search_text_norm ~ ('(^|[^a-z0-9])' || w.pfx)
+                            )::float8 / NULLIF(count(*), 0)
+                            FROM unnest(p.q_prefixes) AS w(pfx)
+                        ), 0))
+                    )::float8 AS score
+                FROM public.cie10_codes c
+                CROSS JOIN params p
+                WHERE c.code_type = :code_type
+                  AND char_length(p.q_compact) >= 2
+                  AND c.code_compact >= p.q_compact
+                  AND c.code_compact < p.q_compact || chr(1114111)
+                UNION ALL
+                SELECT
+                    c.code, c.code_type, c.title, c.billable, c.parent_code, c.chapter,
+                    c.section, c.requires_seventh_char, c.excludes1, c.edition, c.source,
+                    LEAST(
+                        1.0,
+                        CASE
+                            WHEN c.code_compact = p.q_compact THEN 1.0
+                            WHEN c.code_compact LIKE p.q_compact || '%' THEN 0.90
+                            ELSE 0.0
+                        END
+                        + (0.60 * ts_rank_cd(c.search_tsv, p.q_ts))
+                        + (0.40 * similarity(c.search_text_norm, p.q_norm))
+                        + (0.50 * COALESCE((
+                            SELECT count(*) FILTER (
+                                WHERE c.search_text_norm ~ ('(^|[^a-z0-9])' || w.pfx)
+                            )::float8 / NULLIF(count(*), 0)
+                            FROM unnest(p.q_prefixes) AS w(pfx)
+                        ), 0))
+                    )::float8 AS score
+                FROM public.cie10_codes c
+                CROSS JOIN params p
+                WHERE c.code_type = :code_type
+                  AND c.search_tsv @@ p.q_ts
+            ),
+            dedup AS (
+                SELECT DISTINCT ON (code)
+                    code, code_type, title, billable, parent_code, chapter, section,
+                    requires_seventh_char, excludes1, edition, source, score
+                FROM branch
+                ORDER BY code ASC, score DESC
             )
             SELECT
                 code, code_type, title, billable, parent_code, chapter, section,
                 requires_seventh_char, excludes1, edition, source,
                 ROUND(score::numeric, 4)::float8 AS score
-            FROM scored
+            FROM dedup
+            WHERE (:billable_only = false OR billable = true)
             ORDER BY score DESC, billable DESC, code ASC
             LIMIT :limit
             """
         )
+        phase2_stmt = text(
+            """
+            WITH params AS (
+                SELECT
+                    CAST(:raw_query AS text) AS q_raw,
+                    CAST(:compact_query AS text) AS q_compact,
+                    lower(public.f_unaccent(CAST(:raw_query AS text))) AS q_norm,
+                    websearch_to_tsquery('public.es_unaccent', CAST(:raw_query AS text)) AS q_ts,
+                    ARRAY(
+                        SELECT left(t, GREATEST(3, LEAST(6, char_length(t) - 3)))
+                        FROM unnest(regexp_split_to_array(
+                            trim(regexp_replace(
+                                lower(public.f_unaccent(CAST(:raw_query AS text))),
+                                '[^a-z0-9]+', ' ', 'g')),
+                            '[ ]+')) AS t
+                        WHERE char_length(t) >= 4
+                    ) AS q_prefixes
+            ),
+            fuzzy AS (
+                SELECT
+                    c.code, c.code_type, c.title, c.billable, c.parent_code, c.chapter,
+                    c.section, c.requires_seventh_char, c.excludes1, c.edition, c.source,
+                    ROUND(
+                        LEAST(
+                            1.0,
+                            CASE
+                                WHEN c.code_compact = p.q_compact THEN 1.0
+                                WHEN c.code_compact LIKE p.q_compact || '%' THEN 0.90
+                                ELSE 0.0
+                            END
+                            + (0.60 * ts_rank_cd(c.search_tsv, p.q_ts))
+                            + (0.40 * similarity(c.search_text_norm, p.q_norm))
+                            + (0.50 * COALESCE((
+                                SELECT count(*) FILTER (
+                                    WHERE c.search_text_norm ~ ('(^|[^a-z0-9])' || w.pfx)
+                                )::float8 / NULLIF(count(*), 0)
+                                FROM unnest(p.q_prefixes) AS w(pfx)
+                            ), 0))
+                        )::numeric,
+                        4
+                    )::float8 AS score
+                FROM public.cie10_codes c
+                CROSS JOIN params p
+                WHERE c.code_type = :code_type
+                  AND c.search_text_norm % p.q_norm
+                  AND p.q_norm <% c.search_text_norm
+            )
+            SELECT
+                code, code_type, title, billable, parent_code, chapter, section,
+                requires_seventh_char, excludes1, edition, source, score
+            FROM fuzzy
+            WHERE (:billable_only = false OR billable = true)
+            ORDER BY score DESC, billable DESC, code ASC
+            LIMIT :fetch_limit
+            """
+        )
+        params = {
+            "raw_query": cleaned_query,
+            "compact_query": compact_query,
+            "code_type": code_type,
+            "billable_only": billable_only,
+            "limit": limit,
+        }
         try:
             async with self._session_factory() as session:
-                result = await session.execute(
-                    stmt,
-                    {
-                        "raw_query": cleaned_query,
-                        "compact_query": compact_query,
-                        "code_type": code_type,
-                        "billable_only": billable_only,
-                        "limit": limit,
-                    },
-                )
-                return [dict(row) for row in result.mappings().all()]
+                result = await session.execute(phase1_stmt, params)
+                rows = [dict(row) for row in result.mappings().all()]
+                if len(rows) < limit:
+                    await session.execute(text("SET LOCAL pg_trgm.similarity_threshold = 0.15"))
+                    await session.execute(
+                        text("SET LOCAL pg_trgm.word_similarity_threshold = 0.45")
+                    )
+                    fallback = await session.execute(
+                        phase2_stmt,
+                        {**params, "fetch_limit": limit + len(rows)},
+                    )
+                    rows = self._merge_results(
+                        rows,
+                        [dict(row) for row in fallback.mappings().all()],
+                        limit,
+                    )
+                return rows
         except SQLAlchemyError as exc:
             raise DatabaseUnavailableError() from exc

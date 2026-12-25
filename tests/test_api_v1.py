@@ -219,6 +219,38 @@ def test_search_loinc_es_respects_region(client: TestClient) -> None:
     assert invalid.json()["error"]["code"] == "INVALID_PARAMETER"
 
 
+def test_search_code_prefix_and_accent_insensitive(client: TestClient) -> None:
+    prefix = client.get(
+        "/v1/cie10/search",
+        params={"query": "E11", "type": "diagnostico", "limit": 5},
+    )
+    assert prefix.status_code == 200
+    codes = [r["code"] for r in prefix.json()["results"]]
+    assert codes[0] == "E11"
+    assert "E11.9" in codes
+
+    accented = client.get(
+        "/v1/cie10/search",
+        params={"query": "neumonía", "type": "diagnostico", "limit": 5},
+    )
+    assert accented.status_code == 200
+    assert [r["code"] for r in accented.json()["results"]] == ["J18.9"]
+
+    loinc_prefix = client.get(
+        "/v1/loinc/search",
+        params={"query": "2345", "region": "es", "limit": 5},
+    )
+    assert loinc_prefix.status_code == 200
+    assert loinc_prefix.json()["results"][0]["loinc_num"] == "2345-7"
+
+    loinc_accented = client.get(
+        "/v1/loinc/search",
+        params={"query": "glucósa", "region": "es", "limit": 5},
+    )
+    assert loinc_accented.status_code == 200
+    assert loinc_accented.json()["results"][0]["loinc_num"] == "2345-7"
+
+
 def test_map_clinical_text_combines_systems(client: TestClient) -> None:
     resp = client.post("/v1/map", json={"text": "diabetes mellitus tipo 2", "limit": 3})
     assert resp.status_code == 200

@@ -72,6 +72,23 @@ class LoincRepository:
         except SQLAlchemyError as exc:
             raise DatabaseUnavailableError() from exc
 
+    @staticmethod
+    def _merge_results(
+        primary: list[dict[str, Any]],
+        extra: list[dict[str, Any]],
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        merged: dict[str, dict[str, Any]] = {}
+        for row in [*primary, *extra]:
+            code = str(row["loinc_num"])
+            if code not in merged:
+                merged[code] = row
+        ordered = sorted(
+            merged.values(),
+            key=lambda row: (-float(row.get("score", 0.0)), str(row["loinc_num"])),
+        )
+        return ordered[:limit]
+
     async def search(
         self,
         query: str,
@@ -79,11 +96,11 @@ class LoincRepository:
         region: str = "es",
         limit: int = 10,
     ) -> list[dict[str, Any]]:
-        """Búsqueda híbrida de términos LOINC en la variante regional seleccionada."""
+        """Búsqueda híbrida en dos fases sobre la variante regional seleccionada."""
         cleaned_query = query.strip()
         code_query = cleaned_query.upper()
 
-        stmt = text(
+        phase1_stmt = text(
             """
             WITH params AS (
                 SELECT
@@ -92,28 +109,17 @@ class LoincRepository:
                     lower(public.f_unaccent(CAST(:raw_query AS text))) AS q_norm,
                     websearch_to_tsquery('public.es_unaccent', CAST(:raw_query AS text)) AS q_ts
             ),
-            scored AS (
+            branch AS (
                 SELECT
-                    l.loinc_num,
-                    l.region,
-                    l.linguistic_variant,
-                    l.long_common_name,
-                    l.short_name,
-                    l.component,
-                    l.property,
-                    l.time_aspect,
-                    l.system_specimen,
-                    l.scale_type,
-                    l.method_type,
-                    l.loinc_class,
-                    l.status,
-                    l.version,
-                    l.source,
+                    l.loinc_num, l.region, l.linguistic_variant, l.long_common_name,
+                    l.short_name, l.component, l.property, l.time_aspect,
+                    l.system_specimen, l.scale_type, l.method_type, l.loinc_class,
+                    l.status, l.version, l.source,
                     LEAST(
                         1.0,
                         CASE
-                            WHEN upper(l.loinc_num) = p.q_code THEN 1.0
-                            WHEN upper(l.loinc_num) LIKE p.q_code || '%' THEN 0.90
+                            WHEN l.loinc_num = p.q_code THEN 1.0
+                            WHEN l.loinc_num LIKE p.q_code || '%' THEN 0.90
                             ELSE 0.0
                         END
                         + (0.60 * ts_rank_cd(l.search_tsv, p.q_ts))
@@ -122,34 +128,128 @@ class LoincRepository:
                 FROM public.loinc_terms l
                 CROSS JOIN params p
                 WHERE l.region = :region
-                  AND (
-                      upper(l.loinc_num) = p.q_code
-                      OR (char_length(p.q_code) >= 2 AND upper(l.loinc_num) LIKE p.q_code || '%')
-                      OR l.search_tsv @@ p.q_ts
-                      OR similarity(l.search_text_norm, p.q_norm) >= 0.15
-                  )
+                  AND l.loinc_num = p.q_code
+                UNION ALL
+                SELECT
+                    l.loinc_num, l.region, l.linguistic_variant, l.long_common_name,
+                    l.short_name, l.component, l.property, l.time_aspect,
+                    l.system_specimen, l.scale_type, l.method_type, l.loinc_class,
+                    l.status, l.version, l.source,
+                    LEAST(
+                        1.0,
+                        CASE
+                            WHEN l.loinc_num = p.q_code THEN 1.0
+                            WHEN l.loinc_num LIKE p.q_code || '%' THEN 0.90
+                            ELSE 0.0
+                        END
+                        + (0.60 * ts_rank_cd(l.search_tsv, p.q_ts))
+                        + (0.40 * similarity(l.search_text_norm, p.q_norm))
+                    )::float8 AS score
+                FROM public.loinc_terms l
+                CROSS JOIN params p
+                WHERE l.region = :region
+                  AND char_length(p.q_code) >= 2
+                  AND l.loinc_num >= p.q_code
+                  AND l.loinc_num < p.q_code || chr(1114111)
+                UNION ALL
+                SELECT
+                    l.loinc_num, l.region, l.linguistic_variant, l.long_common_name,
+                    l.short_name, l.component, l.property, l.time_aspect,
+                    l.system_specimen, l.scale_type, l.method_type, l.loinc_class,
+                    l.status, l.version, l.source,
+                    LEAST(
+                        1.0,
+                        CASE
+                            WHEN l.loinc_num = p.q_code THEN 1.0
+                            WHEN l.loinc_num LIKE p.q_code || '%' THEN 0.90
+                            ELSE 0.0
+                        END
+                        + (0.60 * ts_rank_cd(l.search_tsv, p.q_ts))
+                        + (0.40 * similarity(l.search_text_norm, p.q_norm))
+                    )::float8 AS score
+                FROM public.loinc_terms l
+                CROSS JOIN params p
+                WHERE l.region = :region
+                  AND l.search_tsv @@ p.q_ts
+            ),
+            dedup AS (
+                SELECT DISTINCT ON (loinc_num)
+                    loinc_num, region, linguistic_variant, long_common_name, short_name,
+                    component, property, time_aspect, system_specimen, scale_type,
+                    method_type, loinc_class, status, version, source, score
+                FROM branch
+                ORDER BY loinc_num ASC, score DESC
             )
             SELECT
                 loinc_num, region, linguistic_variant, long_common_name, short_name,
                 component, property, time_aspect, system_specimen, scale_type,
                 method_type, loinc_class, status, version, source,
                 ROUND(score::numeric, 4)::float8 AS score
-            FROM scored
+            FROM dedup
             ORDER BY score DESC, loinc_num ASC
             LIMIT :limit
             """
         )
+        phase2_stmt = text(
+            """
+            WITH params AS (
+                SELECT
+                    CAST(:raw_query AS text) AS q_raw,
+                    CAST(:code_query AS text) AS q_code,
+                    lower(public.f_unaccent(CAST(:raw_query AS text))) AS q_norm,
+                    websearch_to_tsquery('public.es_unaccent', CAST(:raw_query AS text)) AS q_ts
+            )
+            SELECT
+                l.loinc_num, l.region, l.linguistic_variant, l.long_common_name,
+                l.short_name, l.component, l.property, l.time_aspect,
+                l.system_specimen, l.scale_type, l.method_type, l.loinc_class,
+                l.status, l.version, l.source,
+                ROUND(
+                    LEAST(
+                        1.0,
+                        CASE
+                            WHEN l.loinc_num = p.q_code THEN 1.0
+                            WHEN l.loinc_num LIKE p.q_code || '%' THEN 0.90
+                            ELSE 0.0
+                        END
+                        + (0.60 * ts_rank_cd(l.search_tsv, p.q_ts))
+                        + (0.40 * similarity(l.search_text_norm, p.q_norm))
+                    )::numeric,
+                    4
+                )::float8 AS score
+            FROM public.loinc_terms l
+            CROSS JOIN params p
+            WHERE l.region = :region
+              AND l.search_text_norm % p.q_norm
+              AND p.q_norm <% l.search_text_norm
+            ORDER BY score DESC, l.loinc_num ASC
+            LIMIT :fetch_limit
+            """
+        )
+        params = {
+            "raw_query": cleaned_query,
+            "code_query": code_query,
+            "region": region,
+            "limit": limit,
+        }
         try:
             async with self._session_factory() as session:
-                result = await session.execute(
-                    stmt,
-                    {
-                        "raw_query": cleaned_query,
-                        "code_query": code_query,
-                        "region": region,
-                        "limit": limit,
-                    },
-                )
-                return [dict(row) for row in result.mappings().all()]
+                result = await session.execute(phase1_stmt, params)
+                rows = [dict(row) for row in result.mappings().all()]
+                if len(rows) < limit:
+                    await session.execute(text("SET LOCAL pg_trgm.similarity_threshold = 0.15"))
+                    await session.execute(
+                        text("SET LOCAL pg_trgm.word_similarity_threshold = 0.45")
+                    )
+                    fallback = await session.execute(
+                        phase2_stmt,
+                        {**params, "fetch_limit": limit + len(rows)},
+                    )
+                    rows = self._merge_results(
+                        rows,
+                        [dict(row) for row in fallback.mappings().all()],
+                        limit,
+                    )
+                return rows
         except SQLAlchemyError as exc:
             raise DatabaseUnavailableError() from exc
