@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -40,12 +41,14 @@ from app.security import (
     ADMIN_SESSION_COOKIE_PATH,
     CARDIOASIST_SESSION_COOKIE,
     ActiveDefenseGuard,
+    extract_mcp_rpc_method,
     get_real_client_ip,
     is_authorized_request,
     is_honey_token_path,
     is_mcp_public_discovery_payload,
     resolve_admin_session_secret,
     resolve_session_secret,
+    sanitize_mcp_user_agent,
     sanitize_output_data,
     verify_admin_session,
     verify_cardioasist_session,
@@ -71,6 +74,126 @@ PUBLIC_V1_PATHS = frozenset(
 )
 
 logger = logging.getLogger("clinical_coding_es")
+
+MCP_ACCESS_LOG_MAX_BODY_BYTES = 8_192
+MCP_DISCOVERY_SCHEMA_URL = (
+    "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json"
+)
+WELL_KNOWN_MCP_CACHE_CONTROL = "public, max-age=300"
+WELL_KNOWN_GLAMA_JSON = {
+    "$schema": "https://glama.ai/mcp/schemas/server.json",
+    "maintainers": ["liojel"],
+}
+
+
+def _scope_header_value(scope: dict[str, Any], name: bytes) -> str | None:
+    for raw_name, raw_value in scope.get("headers", []):
+        if bytes(raw_name).lower() == name:
+            return bytes(raw_value).decode("latin-1", "replace")
+    return None
+
+
+class McpAccessLogMiddleware:
+    """Registra una línea acotada por petición /mcp (método, status, RPC y UA sanitizado)."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http" or not str(scope.get("path", "")).startswith("/mcp"):
+            await self.app(scope, receive, send)
+            return
+
+        http_method = str(scope.get("method", "")).upper() or "-"
+        user_agent = sanitize_mcp_user_agent(_scope_header_value(scope, b"user-agent"))
+        body_parts: list[bytes] = []
+        body_size = 0
+        status_code = 0
+
+        async def receive_with_capture() -> dict[str, Any]:
+            nonlocal body_size
+            message = await receive()
+            if message.get("type") == "http.request" and body_size < MCP_ACCESS_LOG_MAX_BODY_BYTES:
+                chunk = message.get("body", b"") or b""
+                if chunk:
+                    remaining = MCP_ACCESS_LOG_MAX_BODY_BYTES - body_size
+                    body_parts.append(chunk[:remaining])
+                    body_size += min(len(chunk), remaining)
+            return message
+
+        async def send_with_capture(message: dict[str, Any]) -> None:
+            nonlocal status_code
+            if message.get("type") == "http.response.start":
+                status_code = int(message.get("status", 0) or 0)
+            await send(message)
+
+        try:
+            await self.app(scope, receive_with_capture, send_with_capture)
+        finally:
+            rpc_method = extract_mcp_rpc_method(b"".join(body_parts))
+            logger.info(
+                "mcp_access method=%s status=%s rpc=%s ua=%s",
+                http_method,
+                status_code,
+                rpc_method,
+                json.dumps(user_agent, ensure_ascii=True),
+            )
+
+
+async def _build_mcp_discovery_manifest(mcp_server: Any, cfg: Settings) -> dict[str, Any]:
+    """Construye el manifiesto público MCP v0.3.0 sin rutas internas ni secretos."""
+    tools_payload: list[dict[str, Any]] = []
+    for tool in await mcp_server.list_tools():
+        tools_payload.append(
+            {
+                "name": tool.name,
+                "title": getattr(tool, "title", None) or tool.name,
+                "description": getattr(tool, "description", None) or "",
+            }
+        )
+    public_base = cfg.public_base_url.rstrip("/")
+    x402_active = bool(cfg.x402_enabled and cfg.x402_pay_to_wallet.strip())
+    return {
+        "$schema": MCP_DISCOVERY_SCHEMA_URL,
+        "name": "cloud.komodohosting.salud/clinical-coding-es-mcp",
+        "title": "Codificación Clínica en Español MCP (CIE-10-ES, CIE-11, LOINC, AEMPS CIMA)",
+        "description": (
+            "CIE-10-ES 2026, CIE-11 OMS, LOINC 2.83 (ES/AR/MX) y AEMPS CIMA en español. "
+            "7 tools, sin PII."
+        ),
+        "version": cfg.app_version,
+        "protocol": "mcp",
+        "transport": "streamable-http",
+        "endpoint": f"{public_base}/mcp/",
+        "remotes": [{"type": "streamable-http", "url": f"{public_base}/mcp/"}],
+        "repository": {
+            "url": "https://github.com/liojel/clinical-coding-es-mcp",
+            "source": "github",
+        },
+        "websiteUrl": f"{public_base}/pricing",
+        "tools": tools_payload,
+        "authentication": {
+            "api_key": {
+                "enabled": True,
+                "headers": ["X-API-Key", "Authorization"],
+            },
+            "x402": {
+                "enabled": x402_active,
+                "protocol": "x402",
+                "network": cfg.x402_network,
+                "asset": "USDC",
+            },
+            "public_discovery_methods": [
+                "initialize",
+                "ping",
+                "notifications/initialized",
+                "tools/list",
+            ],
+            "paid_methods": ["tools/call"],
+            "pricing_url": f"{public_base}/pricing",
+        },
+        "notice": cfg.notice,
+    }
 
 
 def _error_response(
@@ -133,9 +256,7 @@ def create_app(
     resolved_phi_cipher = phi_cipher
 
     if resolved_phi_cipher is None and cfg.cardioasist_phi_key.strip():
-        resolved_phi_cipher = PhiCipher(
-            cfg.cardioasist_phi_key, cfg.cardioasist_phi_legacy_keys
-        )
+        resolved_phi_cipher = PhiCipher(cfg.cardioasist_phi_key, cfg.cardioasist_phi_legacy_keys)
 
     if coding_service is None:
         db_manager = DatabaseManager(cfg.database_url)
@@ -484,12 +605,8 @@ def create_app(
             resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow, noarchive")
             return resp
 
-        needs_auth = (
-            request.method != "OPTIONS"
-            and (
-                path.startswith("/mcp")
-                or (path.startswith("/v1") and path not in PUBLIC_V1_PATHS)
-            )
+        needs_auth = request.method != "OPTIONS" and (
+            path.startswith("/mcp") or (path.startswith("/v1") and path not in PUBLIC_V1_PATHS)
         )
         if needs_auth and path.startswith("/mcp"):
             has_mcp_creds = bool(
@@ -715,6 +832,8 @@ def create_app(
             response.headers["PAYMENT-RESPONSE"] = x402_response_header
         return _schedule_usage(response)
 
+    app.add_middleware(McpAccessLogMiddleware)
+
     @app.exception_handler(AppError)
     async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
         return _error_response(
@@ -778,6 +897,38 @@ def create_app(
             content=f"{proof}\n",
             media_type="text/plain; charset=utf-8",
             status_code=200,
+        )
+
+    @app.get("/.well-known/mcp.json", include_in_schema=False)
+    async def mcp_well_known_manifest() -> JSONResponse:
+        payload = await _build_mcp_discovery_manifest(mcp_server, cfg)
+        return JSONResponse(
+            content=payload,
+            headers={
+                "Cache-Control": WELL_KNOWN_MCP_CACHE_CONTROL,
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/.well-known/mcp/server-card.json", include_in_schema=False)
+    async def mcp_well_known_server_card() -> JSONResponse:
+        payload = await _build_mcp_discovery_manifest(mcp_server, cfg)
+        return JSONResponse(
+            content=payload,
+            headers={
+                "Cache-Control": WELL_KNOWN_MCP_CACHE_CONTROL,
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/.well-known/glama.json", include_in_schema=False)
+    async def well_known_glama_json() -> JSONResponse:
+        return JSONResponse(
+            content=WELL_KNOWN_GLAMA_JSON,
+            headers={
+                "Cache-Control": "public, max-age=3600",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     @app.get("/favicon.ico", include_in_schema=False)

@@ -68,6 +68,15 @@ MCP_PUBLIC_DISCOVERY_METHODS = frozenset(
     {"initialize", "ping", "notifications/initialized", "tools/list"}
 )
 MCP_DISCOVERY_MAX_BODY_BYTES = 16_384
+MCP_ACCESS_UA_MAX_LEN = 120
+MCP_ACCESS_RPC_METHOD_MAX_LEN = 64
+_MCP_ACCESS_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_MCP_ACCESS_WHITESPACE_RE = re.compile(r"\s+")
+_MCP_ACCESS_RPC_METHOD_RE = re.compile(r"[^A-Za-z0-9_./-]")
+_MCP_ACCESS_SECRET_RE = re.compile(
+    r"(kmd_[A-Za-z0-9_\-]{4,}|Bearer\s+[A-Za-z0-9._\-]{8,}|sk-[A-Za-z0-9_\-]{8,})",
+    re.IGNORECASE,
+)
 
 
 def _is_allowed_mcp_rpc_msg(item: Any) -> bool:
@@ -92,6 +101,7 @@ def is_mcp_public_discovery_payload(body: bytes) -> bool:
     if isinstance(parsed, list):
         return 1 <= len(parsed) <= 20 and all(_is_allowed_mcp_rpc_msg(m) for m in parsed)
     return False
+
 
 HONEY_TOKEN_PATHS = frozenset(
     {
@@ -209,6 +219,45 @@ def sanitize_output_data(data: Any) -> Any:
     if isinstance(data, dict):
         return {key: sanitize_output_data(val) for key, val in data.items()}
     return data
+
+
+def sanitize_mcp_user_agent(user_agent: str | None) -> str:
+    """Sanitiza un User-Agent para log acotado: sin controles, secretos ni exceso de longitud."""
+    if not user_agent:
+        return "-"
+    cleaned = _MCP_ACCESS_CONTROL_RE.sub(" ", str(user_agent))
+    cleaned = _MCP_ACCESS_WHITESPACE_RE.sub(" ", cleaned).strip()
+    if not cleaned:
+        return "-"
+    cleaned = sanitize_output_data(cleaned)
+    cleaned = _MCP_ACCESS_SECRET_RE.sub("[redactado]", cleaned)
+    cleaned = cleaned[:MCP_ACCESS_UA_MAX_LEN].strip()
+    return cleaned or "-"
+
+
+def sanitize_mcp_rpc_method(method: Any) -> str:
+    """Restringe el nombre del método JSON-RPC a caracteres seguros y longitud acotada."""
+    if not isinstance(method, str):
+        return "-"
+    cleaned = _MCP_ACCESS_RPC_METHOD_RE.sub("", method)[:MCP_ACCESS_RPC_METHOD_MAX_LEN]
+    return cleaned or "-"
+
+
+def extract_mcp_rpc_method(body: bytes) -> str:
+    """Extrae solo el nombre del método JSON-RPC del cuerpo (nunca registra params ni datos)."""
+    if not body:
+        return "-"
+    try:
+        parsed = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return "-"
+    if isinstance(parsed, dict):
+        return sanitize_mcp_rpc_method(parsed.get("method"))
+    if isinstance(parsed, list):
+        for item in parsed[:20]:
+            if isinstance(item, dict) and isinstance(item.get("method"), str):
+                return "batch"
+    return "-"
 
 
 def _extract_bearer_token(authorization: str | None) -> str:
