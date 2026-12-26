@@ -65,7 +65,16 @@ PRIVATE_WHITELIST_NETS = tuple(
 DEFAULT_KOMODO_NODES: frozenset[str] = frozenset()
 
 MCP_PUBLIC_DISCOVERY_METHODS = frozenset(
-    {"initialize", "ping", "notifications/initialized", "tools/list"}
+    {
+        "initialize",
+        "ping",
+        "notifications/initialized",
+        "tools/list",
+        "prompts/list",
+        "resources/list",
+        "resources/templates/list",
+        "server/discover",
+    }
 )
 MCP_DISCOVERY_MAX_BODY_BYTES = 16_384
 MCP_ACCESS_UA_MAX_LEN = 120
