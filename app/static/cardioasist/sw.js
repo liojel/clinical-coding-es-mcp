@@ -1,13 +1,13 @@
 "use strict";
 
-const SHELL_CACHE = "cardioasist-shell-v14";
+const SHELL_CACHE = "cardioasist-shell-v15";
 const API_CACHE = "cardioasist-api-v1";
 const MAX_API_ENTRIES = 30;
 
 const SHELL_ASSETS = [
   "/cardioasist/",
   "/cardioasist/styles.css?v=14",
-  "/cardioasist/clinical.js?v=14",
+  "/cardioasist/clinical.js?v=15",
   "/cardioasist/assist/fab.js?v=14",
   "/cardioasist/assist/fab.css?v=14",
   "/cardioasist/app.js?v=8",

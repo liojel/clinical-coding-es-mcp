@@ -142,13 +142,14 @@ if (clinState.user && clinState.user.is_demo) return;
 $("upgrade-panel").hidden = false;
 $("upgrade-feedback").hidden = true;
 try {
-const [cat, pm] = await Promise.all([
-clinFetch("/v1/cardioasist/subscription/plans"),
-clinFetch("/v1/cardioasist/subscription/pago-movil/info"),
-]);
+const cat = await clinFetch("/v1/cardioasist/subscription/plans");
 clinState.plansCatalog = cat;
-clinState.pmInfo = pm;
-$("upgrade-meta").textContent = `Early Adopter: ${cat.early_adopter_remaining}/${cat.early_adopter_max} cupos disp. · BDV / USDC / USDT`;
+const pmOn = !!cat.enable_pago_movil;
+clinState.pmInfo = pmOn ? await clinFetch("/v1/cardioasist/subscription/pago-movil/info") : null;
+$("pay-tab-pm").hidden = !pmOn;
+$("pm-wa-note").hidden = pmOn;
+if (!pmOn) { $("pay-pm-form").hidden = true; $("pay-crypto-form").hidden = false; $("pay-tab-crypto").classList.add("active"); $("pay-tab-pm").classList.remove("active"); }
+$("upgrade-meta").textContent = `Early Adopter: ${cat.early_adopter_remaining}/${cat.early_adopter_max} · ${pmOn ? "BDV / " : ""}USDC / USDT`;
 renderCheckoutInfo();
 } catch (err) {
 $("upgrade-feedback").textContent = err.message;
@@ -160,10 +161,9 @@ const cyc = clinState.cycle;
 const tier = $("upg-plan").value;
 const pm = clinState.pmInfo;
 if (pm && pm.bcv_usd_rate > 0 && pm.amounts_ves && pm.amounts_ves[tier]) {
-const ves = pm.amounts_ves[tier][cyc];
-$("pm-info-box").textContent = `BDV ${pm.banco} · CI ${pm.cedula} · Tel ${pm.telefono} · Tasa BCV: ${pm.bcv_usd_rate} · Monto: Bs. ${ves}`;
+$("pm-info-box").textContent = `${pm.banco} · ${pm.cedula} · ${pm.telefono} · BCV: ${pm.bcv_usd_rate} · Bs. ${pm.amounts_ves[tier][cyc]}`;
 } else {
-$("pm-info-box").textContent = "BDV 0102 · CI V-10.307.503 · Tel 0424-9172266 (tasa BCV no disp.)";
+$("pm-info-box").textContent = "";
 }
 const cat = clinState.plansCatalog;
 const tok = $("crypto-token").value;
@@ -1088,6 +1088,7 @@ renderCheckoutInfo();
 $("upg-plan").addEventListener("change", renderCheckoutInfo);
 $("crypto-token").addEventListener("change", renderCheckoutInfo);
 $("pay-tab-pm").addEventListener("click", () => {
+if (!clinState.plansCatalog || !clinState.plansCatalog.enable_pago_movil) return;
 $("pay-tab-pm").classList.add("active");
 $("pay-tab-crypto").classList.remove("active");
 $("pay-pm-form").hidden = false;

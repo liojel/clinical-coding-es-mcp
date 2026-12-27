@@ -311,11 +311,32 @@ def test_payments_early_adopter_cap_bdv_usdc_usdt_and_no_paypal() -> None:
             if f.suffix in {".html", ".js", ".css", ".webmanifest"}:
                 assert "paypal" not in f.read_text(encoding="utf-8").lower()
 
-        # Llenar 5 casos -> bloquear #6 -> activar con Pago Móvil BDV
+        # Con flag en false: planes sin PM, info sin PII y verify 400
+        assert plans.json()["enable_pago_movil"] is False
+        pm_info_off = c.get("/v1/cardioasist/subscription/pago-movil/info")
+        assert pm_info_off.status_code == 200
+        pm_off_json = pm_info_off.json()
+        assert pm_off_json["enable_pago_movil"] is False
+        assert "cedula" not in pm_off_json
+        assert "telefono" not in pm_off_json
+        assert "banco" not in pm_off_json
+        pm_verify_off = c.post(
+            "/v1/cardioasist/subscription/pago-movil/verify",
+            json={
+                "plan_tier": "early_adopter",
+                "billing_cycle": "annual",
+                "reference": "98765432",
+            },
+        )
+        assert pm_verify_off.status_code == 400
+        assert pm_verify_off.json()["error"]["code"] == "PAGO_MOVIL_DISABLED"
+
+        # Llenar 5 casos -> bloquear #6 -> habilitar flag y activar con Pago Móvil BDV
         for i in range(1, 6):
             assert c.post("/v1/cardioasist/cases", json=_case_payload(i)).status_code == 201
         assert c.post("/v1/cardioasist/cases", json=_case_payload(6)).status_code == 402
 
+        app.state.settings.enable_cardioasist_pago_movil = True
         pm_info = c.get("/v1/cardioasist/subscription/pago-movil/info")
         assert pm_info.status_code == 200
         assert pm_info.json()["amounts_ves"]["early_adopter"]["annual"] == 5950.0

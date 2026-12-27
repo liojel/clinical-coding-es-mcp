@@ -1621,9 +1621,20 @@ async def get_subscription_pago_movil_info(
                 "monthly": round(CARDIOASIST_PLANS[tier]["monthly_usd"] * rate, 2),
                 "annual": round(CARDIOASIST_PLANS[tier]["annual_usd"] * rate, 2),
             }
+    if not cfg.enable_cardioasist_pago_movil:
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "disabled",
+                "enable_pago_movil": False,
+                "bcv_usd_rate": rate,
+                "amounts_ves": amounts_ves,
+            },
+            headers=CLINICAL_HEADERS,
+        )
     return JSONResponse(
         status_code=200,
-        content={**info, "amounts_ves": amounts_ves},
+        content={**info, "enable_pago_movil": True, "amounts_ves": amounts_ves},
         headers=CLINICAL_HEADERS,
     )
 
@@ -1636,6 +1647,15 @@ async def verify_subscription_pago_movil(
 ) -> JSONResponse:
     _require_not_demo(user)
     cfg: Settings = request.app.state.settings
+    if not cfg.enable_cardioasist_pago_movil:
+        raise AppError(
+            code="PAGO_MOVIL_DISABLED",
+            message=(
+                "Pago Móvil deshabilitado temporalmente. Usa USDC/USDT (BEP-20) "
+                "o coordina en Bs. por WhatsApp Ventas (+58 412-4987913)."
+            ),
+            status_code=400,
+        )
     repo = request.app.state.cardioasist_repo
     http_client = getattr(request.app.state, "billing_http_client", None)
 
@@ -1816,7 +1836,7 @@ class AssistChatRequest(BaseModel):
 
 
 ASSIST_HIDDEN_PRICING_ROLES = frozenset({"directora_medica", "superadmin"})
-ASSIST_PWA_VERSION = "cardioasist-shell-v14"
+ASSIST_PWA_VERSION = "cardioasist-shell-v15"
 
 
 async def _resolve_clinical_user(request: Request) -> dict[str, Any] | None:

@@ -150,15 +150,16 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 <option value="resident">Residente / Fellow ($79/año · $9/mes)</option>
 </select>
 <div class="mode-switch">
-<button id="pay-tab-pm" type="button" class="mode-btn active">Pago Móvil BDV</button>
-<button id="pay-tab-crypto" type="button" class="mode-btn">USDC / USDT (BSC)</button>
+<button id="pay-tab-pm" type="button" class="mode-btn" hidden>Pago Móvil</button>
+<button id="pay-tab-crypto" type="button" class="mode-btn active">USDC / USDT (BSC)</button>
 </div>
-<form id="pay-pm-form" class="login-stack" autocomplete="off">
-<div id="pm-info-box" class="muted tiny">Cargando tasa BCV...</div>
+<p id="pm-wa-note" class="muted tiny">Bs.: <a href="https://wa.me/584124987913" target="_blank" rel="noopener">WhatsApp +58 412-4987913</a></p>
+<form id="pay-pm-form" class="login-stack" autocomplete="off" hidden>
+<div id="pm-info-box" class="muted tiny"></div>
 <input id="pm-ref-input" type="text" placeholder="N.º referencia bancaria" required />
 <button id="pm-verify-btn" type="submit" class="btn-primary">Verificar Pago Móvil</button>
 </form>
-<form id="pay-crypto-form" class="login-stack" autocomplete="off" hidden>
+<form id="pay-crypto-form" class="login-stack" autocomplete="off">
 <select id="crypto-token" aria-label="Token">
 <option value="USDC">USDC (BEP-20 · UE/MiCA)</option>
 <option value="USDT">USDT (BEP-20)</option>
@@ -556,7 +557,7 @@ Inicia sesión con tu cuenta clínica para consultar KPIs en tiempo real y expor
 </nav>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="/cardioasist/clinical.js?v=14" defer></script>
+<script src="/cardioasist/clinical.js?v=15" defer></script>
 <script src="/cardioasist/assist/fab.js?v=14" defer></script>
 <script src="/cardioasist/app.js?v=8" defer></script>
 </body>

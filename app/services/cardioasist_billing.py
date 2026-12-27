@@ -297,9 +297,10 @@ def build_plans_catalog_response(
                 "description": CARDIOASIST_PLANS["resident"]["description"],
             },
         ],
+        "enable_pago_movil": bool(settings.enable_cardioasist_pago_movil),
         "payment_methods": {
             "pago_movil_bdv": {
-                "enabled": True,
+                "enabled": bool(settings.enable_cardioasist_pago_movil),
                 "label": "Pago Móvil BDV (VES · BCV)",
                 "market": "Venezuela",
             },

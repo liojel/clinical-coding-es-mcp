@@ -202,8 +202,8 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
             assert "noindex" in resp.headers.get("x-robots-tag", "")
             if path.endswith("sw.js"):
                 assert resp.headers.get("service-worker-allowed") == "/cardioasist/"
-                assert "cardioasist-shell-v14" in resp.text
-                assert "/cardioasist/clinical.js?v=14" in resp.text
+                assert "cardioasist-shell-v15" in resp.text
+                assert "/cardioasist/clinical.js?v=15" in resp.text
                 assert "/cardioasist/styles.css?v=14" in resp.text
                 assert "/cardioasist/assist/fab.js?v=14" in resp.text
                 assert "/cardioasist/assist/widget.js" not in resp.text
@@ -241,7 +241,7 @@ def test_cardioasist_pwa_assets_headers_size_and_no_traversal() -> None:
                 assert c.head(path).status_code == 200
                 assert 'id="install-btn" type="button" class="btn-install">Instalar<' in resp.text
                 assert "/cardioasist/app.js?v=8" in resp.text
-                assert "/cardioasist/clinical.js?v=14" in resp.text
+                assert "/cardioasist/clinical.js?v=15" in resp.text
                 assert "/cardioasist/styles.css?v=14" in resp.text
                 assert "/cardioasist/assist/fab.js?v=14" in resp.text
                 assert "/cardioasist/assist/widget.js" not in resp.text

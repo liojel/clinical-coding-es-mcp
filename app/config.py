@@ -118,6 +118,7 @@ class Settings(BaseSettings):
     x402_usdc_asset: str = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 
     # CardioAsist v2 — Mailjet reset, Pago Móvil BDV y puente SSO Komodo
+    enable_cardioasist_pago_movil: bool = False
     mailjet_api_key: str = ""
     mailjet_secret_key: str = ""
     mailjet_sender_email: str = "soporte@komodohosting.cloud"
