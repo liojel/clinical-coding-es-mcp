@@ -43,7 +43,9 @@ from app.security import (
     ActiveDefenseGuard,
     extract_mcp_rpc_method,
     get_real_client_ip,
+    install_uvicorn_access_redaction_filter,
     is_authorized_request,
+    is_cloudflare_ip,
     is_honey_token_path,
     is_mcp_public_discovery_payload,
     resolve_admin_session_secret,
@@ -245,6 +247,7 @@ def create_app(
     """Construye la aplicación FastAPI montando REST /v1, /cardioasist/, /pricing y /mcp."""
     cfg = settings or get_settings()
     logging.basicConfig(level=getattr(logging, cfg.log_level.upper(), logging.INFO))
+    install_uvicorn_access_redaction_filter()
 
     db_manager: DatabaseManager | None = None
     who_client: WhoIcd11Client | None = None
@@ -326,6 +329,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        install_uvicorn_access_redaction_filter()
         async with mcp_server.session_manager.run():
             try:
                 yield
@@ -515,12 +519,17 @@ def create_app(
                 )
             guard.ban_ip(client_ip, reason=f"honey-token:{path}")
             user_agent = request.headers.get("user-agent", "")
+            ban_action = (
+                "Auto-ban 1h (/32 CF) aplicado."
+                if is_cloudflare_ip(client_ip)
+                else f"Auto-ban {cfg.autoban_hours}h aplicado."
+            )
             asyncio.create_task(
                 guard.send_telegram_alert(
                     ip=client_ip,
                     path=path,
                     user_agent=user_agent,
-                    action=f"Auto-ban {cfg.autoban_hours}h aplicado.",
+                    action=ban_action,
                 )
             )
             return _error_response(
@@ -653,6 +662,26 @@ def create_app(
                             )
                         request.state.auth_verified = True
                         needs_auth = False
+                        try:
+                            parsed_disc = json.loads(raw_body.decode("utf-8"))
+                        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                            parsed_disc = None
+                        if (
+                            isinstance(parsed_disc, dict)
+                            and parsed_disc.get("jsonrpc") == "2.0"
+                            and parsed_disc.get("method") == "server/discover"
+                        ):
+                            manifest = await _build_mcp_discovery_manifest(mcp_server, cfg)
+                            return _schedule_usage(
+                                JSONResponse(
+                                    status_code=200,
+                                    content={
+                                        "jsonrpc": "2.0",
+                                        "id": parsed_disc.get("id"),
+                                        "result": manifest,
+                                    },
+                                )
+                            )
 
         x402_response_header: str | None = None
         if needs_auth:

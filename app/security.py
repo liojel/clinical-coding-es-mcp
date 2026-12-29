@@ -87,6 +87,90 @@ _MCP_ACCESS_SECRET_RE = re.compile(
     re.IGNORECASE,
 )
 
+CLINICAL_LOG_SENSITIVE_PARAMS = frozenset(
+    {
+        "national_id",
+        "q",
+        "mrn",
+        "token",
+        "sso_token",
+        "email",
+        "phone",
+        "username",
+        "identifier",
+        "full_name",
+        "cedula",
+    }
+)
+_CLINICAL_PATH_QUERY_RE = re.compile(r'(/v1/cardioasist[^\s?"]*\?[^\s"]*)')
+CLOUDFLARE_AUTOBAN_SECONDS = 3600
+
+
+def redact_clinical_access_path(path_with_query: str) -> str:
+    """Redacta valores de query strings sensibles en rutas /v1/cardioasist/* para access logs."""
+    if not path_with_query or "?" not in path_with_query:
+        return path_with_query
+    path, query = path_with_query.split("?", 1)
+    if not path.startswith("/v1/cardioasist"):
+        return path_with_query
+    redacted_parts: list[str] = []
+    for part in query.split("&"):
+        if "=" in part:
+            key, _val = part.split("=", 1)
+            if key.strip().lower() in CLINICAL_LOG_SENSITIVE_PARAMS:
+                redacted_parts.append(f"{key}=[redacted]")
+            else:
+                redacted_parts.append(part)
+        else:
+            redacted_parts.append(part)
+    return f"{path}?{'&'.join(redacted_parts)}"
+
+
+class CardioAsistAccessLogFilter(logging.Filter):
+    """Filtro logging para evitar PII en el access log de uvicorn."""
+
+    _komodo_clinical_redaction = True
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            isinstance(record.args, tuple)
+            and len(record.args) >= 3
+            and isinstance(record.args[2], str)
+            and "/v1/cardioasist" in record.args[2]
+            and "?" in record.args[2]
+        ):
+            args_list = list(record.args)
+            args_list[2] = redact_clinical_access_path(args_list[2])
+            record.args = tuple(args_list)
+        if (
+            isinstance(record.msg, str)
+            and "/v1/cardioasist" in record.msg
+            and "?" in record.msg
+        ):
+            record.msg = _CLINICAL_PATH_QUERY_RE.sub(
+                lambda m: redact_clinical_access_path(m.group(1)),
+                record.msg,
+            )
+        return True
+
+
+def install_uvicorn_access_redaction_filter() -> CardioAsistAccessLogFilter:
+    """Instala de forma idempotente el filtro Zero-PHI sobre uvicorn.access."""
+    access_logger = logging.getLogger("uvicorn.access")
+    existing = next(
+        (f for f in access_logger.filters if getattr(f, "_komodo_clinical_redaction", False)),
+        None,
+    )
+    if isinstance(existing, CardioAsistAccessLogFilter):
+        filt = existing
+    else:
+        filt = CardioAsistAccessLogFilter()
+        access_logger.addFilter(filt)
+    for handler in access_logger.handlers:
+        if not any(getattr(f, "_komodo_clinical_redaction", False) for f in handler.filters):
+            handler.addFilter(filt)
+    return filt
+
 
 def _is_allowed_mcp_rpc_msg(item: Any) -> bool:
     return (
@@ -576,6 +660,7 @@ class ActiveDefenseGuard:
         mcp_discovery_rate_limit_per_day: int = 600,
         max_buckets: int = 5000,
         autoban_hours: int = 24,
+        cloudflare_autoban_seconds: int = CLOUDFLARE_AUTOBAN_SECONDS,
         whitelist_ips: set[str] | None = None,
         telegram_bot_token: str = "",
         admin_chat_id: str = "",
@@ -596,6 +681,9 @@ class ActiveDefenseGuard:
         self.mcp_discovery_rate_limit_per_day = max(1, int(mcp_discovery_rate_limit_per_day))
         self.max_buckets = max(100, max_buckets)
         self.autoban_seconds = max(60, autoban_hours * 3600)
+        self.cloudflare_autoban_seconds = max(
+            60, min(self.autoban_seconds, int(cloudflare_autoban_seconds))
+        )
         self.whitelist_ips = set(whitelist_ips or set())
         self.telegram_bot_token = telegram_bot_token.strip()
         self.admin_chat_id = admin_chat_id.strip()
@@ -638,30 +726,66 @@ class ActiveDefenseGuard:
             for key in keys_to_drop:
                 store.pop(key, None)
 
+    @staticmethod
+    def _normalize_ban_key(ip: str) -> str:
+        cleaned = (ip or "").strip()
+        try:
+            return str(ipaddress.ip_address(cleaned))
+        except ValueError:
+            return cleaned
+
+    def get_ban_ttl_remaining(self, ip: str) -> float:
+        key = self._normalize_ban_key(ip)
+        if self.is_whitelisted(key):
+            return 0.0
+        now = time.time()
+        with self._lock:
+            expires_at = self._bans.get(key)
+            if expires_at is None or expires_at <= now:
+                self._bans.pop(key, None)
+                return 0.0
+            return max(0.0, expires_at - now)
+
     def is_banned(self, ip: str) -> bool:
-        if self.is_whitelisted(ip):
+        key = self._normalize_ban_key(ip)
+        if self.is_whitelisted(key):
             return False
         now = time.time()
         with self._lock:
-            expires_at = self._bans.get(ip)
+            expires_at = self._bans.get(key)
             if expires_at is None:
                 return False
             if expires_at <= now:
-                self._bans.pop(ip, None)
+                self._bans.pop(key, None)
                 return False
             return True
 
     def ban_ip(self, ip: str, reason: str = "honey-token") -> bool:
-        if self.is_whitelisted(ip):
+        key = self._normalize_ban_key(ip)
+        if self.is_whitelisted(key):
             return False
         now = time.time()
+        is_cf = is_cloudflare_ip(key)
+        ttl = self.cloudflare_autoban_seconds if is_cf else self.autoban_seconds
+        scope = "host"
+        if is_cf:
+            try:
+                scope = "/128-cf" if ipaddress.ip_address(key).version == 6 else "/32-cf"
+            except ValueError:
+                scope = "/32-cf"
         with self._lock:
             expired = [k for k, v in self._bans.items() if v <= now]
             for k in expired:
                 self._bans.pop(k, None)
             self._prune_dict_if_needed(self._bans)
-            self._bans[ip] = now + self.autoban_seconds
-        logger.warning("ActiveDefense ban aplicado a %s (%s)", ip, reason)
+            self._bans[key] = now + ttl
+        logger.warning(
+            "ActiveDefense ban aplicado a %s (%s, scope=%s, ttl=%ds)",
+            key,
+            reason,
+            scope,
+            ttl,
+        )
         return True
 
     def check_rate_limit(self, ip: str) -> tuple[bool, str]:

@@ -47,7 +47,7 @@ def normalize_mrn(value: str | None) -> str:
 
 
 def format_and_validate_national_id(value: str | None) -> str | None:
-    """Valida y normaliza cédula (V-/E-, 5–10 dígitos) o pasaporte (P-, 5–18 alfanum)."""
+    """Valida/normaliza V-/E- (5–10 dígitos), P- (pasaporte) o ID- (DNI/otro país, alfanum)."""
     if value is None:
         return None
     cleaned = str(value).strip().upper()
@@ -56,6 +56,10 @@ def format_and_validate_national_id(value: str | None) -> str | None:
     compact = re.sub(r"[\s\-_/\.]+", "", cleaned)
     if re.fullmatch(r"\d{5,10}", compact):
         return f"V-{compact}"
+    if compact.startswith("ID"):
+        body = compact[2:]
+        if re.fullmatch(r"[A-Z0-9]{4,20}", body) and re.search(r"\d", body):
+            return f"ID-{body}"
     if compact and compact[0] in {"V", "E"}:
         body = compact[1:]
         if re.fullmatch(r"\d{5,10}", body):
@@ -64,7 +68,10 @@ def format_and_validate_national_id(value: str | None) -> str | None:
         body = compact[1:]
         if re.fullmatch(r"[A-Z0-9]{5,18}", body) and re.search(r"\d", body):
             return f"P-{body}"
-    raise ValueError("Cédula inválida. Usa V-/E- (5–10 dígitos) o P- (pasaporte).")
+    raise ValueError(
+        "Documento inválido. Usa V-/E- (5–10 dígitos), P- (pasaporte) "
+        "o ID- (DNI/otro país, 4–20 alfanum)."
+    )
 
 
 def normalize_national_id(value: str | None) -> str:
@@ -86,23 +93,33 @@ def national_id_search_candidates(value: str | None) -> list[str]:
     compact = re.sub(r"[\s\-_/\.]+", "", str(value).strip().upper())
     if not compact:
         return []
+    if compact.startswith("ID") and re.fullmatch(r"[A-Z0-9]{4,20}", compact[2:]):
+        if re.search(r"\d", compact[2:]):
+            return [compact]
+        return []
     if compact[0] in {"V", "E"} and re.fullmatch(r"\d{5,10}", compact[1:]):
         return [compact]
     if compact[0] == "P" and re.fullmatch(r"[A-Z0-9]{5,18}", compact[1:]):
         return [compact]
     if re.fullmatch(r"\d{5,10}", compact):
-        return [f"V{compact}", f"E{compact}"]
+        return [f"V{compact}", f"E{compact}", f"ID{compact}"]
+    if re.fullmatch(r"[A-Z0-9]{4,20}", compact) and re.search(r"\d", compact):
+        return [f"ID{compact}"]
     return []
 
 
 def mask_national_id(value: str | None) -> str | None:
-    """Enmascara documento de identidad para listados UI (ej. V-12345678 -> V-****5678)."""
+    """Enmascara documento de identidad para listados UI (ej. V-****5678, ID-*****678A)."""
     if not value:
         return None
     cleaned = str(value).strip().upper()
     if not cleaned:
         return None
-    if len(cleaned) >= 3 and cleaned[0] in {"V", "E", "P"} and cleaned[1] == "-":
+    if cleaned.startswith("ID-"):
+        prefix, body = "ID-", cleaned[3:]
+    elif cleaned.startswith("ID") and len(cleaned) > 3:
+        prefix, body = "ID-", cleaned[2:]
+    elif len(cleaned) >= 3 and cleaned[0] in {"V", "E", "P"} and cleaned[1] == "-":
         prefix, body = cleaned[:2], cleaned[2:]
     elif cleaned[0] in {"V", "E", "P"} and len(cleaned) > 2:
         prefix, body = f"{cleaned[0]}-", cleaned[1:]

@@ -95,10 +95,10 @@ ensureProtocolsMod().then((m) => { if (m) m.matchAndRender({ code, label, savedS
 function buildNationalId() {
 const raw = ($("f-nid-num").value || "").trim().toUpperCase();
 if (!raw) return null;
-return /^[VEP][-\s.]?[A-Z0-9]/i.test(raw) && !/^[A-Z]{2,}/.test(raw) ? raw : `${$("f-nid-type").value || "V"}-${raw}`;
+return /^(?:ID|[VEP])[-\s.]/i.test(raw) ? raw : `${$("f-nid-type").value || "V"}-${raw}`;
 }
 function setNationalIdFields(nid) {
-const m = nid ? String(nid).trim().toUpperCase().match(/^([VEP])[-.\s]*(.+)$/) : null;
+const m = nid ? String(nid).trim().toUpperCase().match(/^(ID|[VEP])[-.\s]*(.+)$/) : null;
 $("f-nid-type").value = m ? m[1] : "V";
 $("f-nid-num").value = m ? m[2] : (nid ? String(nid).trim().toUpperCase() : "");
 }
@@ -663,7 +663,7 @@ brg.appendChild(el("span", "badge ok", c.branch === "vascular" ? "Vascular" : "C
 brg.appendChild(el("span", "badge", c.priority));
 if (isMed && c.management_plan) brg.appendChild(el("span", "badge", PLAN_LABELS[c.management_plan] || c.management_plan));
 brg.appendChild(el("span", "badge", `HC: ${c.medical_record || "—"}`));
-if (c.national_id_masked) brg.appendChild(el("span", "badge", `CI: ${c.national_id_masked}`));
+if (c.national_id_masked) brg.appendChild(el("span", "badge", `Doc: ${c.national_id_masked}`));
 card.appendChild(brg);
 const btn = el("button", "btn-secondary tiny", "Abrir ficha");
 btn.type = "button";

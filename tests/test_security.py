@@ -9,8 +9,11 @@ from app.config import Settings
 from app.main import create_app
 from app.security import (
     ActiveDefenseGuard,
+    CardioAsistAccessLogFilter,
     get_real_client_ip,
+    is_cloudflare_ip,
     is_whitelisted_ip,
+    redact_clinical_access_path,
     sanitize_output_data,
 )
 from app.services.coding_service import CodingService
@@ -122,3 +125,81 @@ def test_rate_limit_returns_429_for_external_ip() -> None:
         limited = c.get("/v1/validate", params=params, headers=headers)
         assert limited.status_code == 429
         assert limited.json()["error"]["code"] == "RATE_LIMITED"
+
+
+def test_uvicorn_access_log_redacts_clinical_query_strings() -> None:
+    import logging
+
+    assert (
+        redact_clinical_access_path(
+            "/v1/cardioasist/cases?national_id=12345678A&branch=vascular&q=Perez"
+        )
+        == "/v1/cardioasist/cases?national_id=[redacted]&branch=vascular&q=[redacted]"
+    )
+    assert (
+        redact_clinical_access_path("/v1/cie10/search?query=diabetes&limit=10")
+        == "/v1/cie10/search?query=diabetes&limit=10"
+    )
+
+    filt = CardioAsistAccessLogFilter()
+    rec = logging.LogRecord(
+        name="uvicorn.access",
+        level=logging.INFO,
+        pathname="",
+        lineno=0,
+        msg='%s - "%s %s HTTP/%s" %d',
+        args=(
+            "127.0.0.1:50000",
+            "GET",
+            "/v1/cardioasist/cases?national_id=ID-12345678A&mrn=HC-9988&branch=vascular",
+            "1.1",
+            200,
+        ),
+        exc_info=None,
+    )
+    assert filt.filter(rec) is True
+    formatted = rec.getMessage()
+    assert "12345678A" not in formatted
+    assert "HC-9988" not in formatted
+    assert "national_id=[redacted]" in formatted
+    assert "mrn=[redacted]" in formatted
+    assert "branch=vascular" in formatted
+
+    rec_msg = logging.LogRecord(
+        name="uvicorn.access",
+        level=logging.INFO,
+        pathname="",
+        lineno=0,
+        msg='GET /v1/cardioasist/cases?q=V-18456789 200 OK',
+        args=(),
+        exc_info=None,
+    )
+    assert filt.filter(rec_msg) is True
+    assert "18456789" not in rec_msg.getMessage()
+    assert "q=[redacted]" in rec_msg.getMessage()
+
+
+def test_cloudflare_autoban_is_host_scoped_and_1h_ttl() -> None:
+    cf_ip = "173.245.48.10"
+    cf_neighbor = "173.245.48.11"
+    regular_ip = "198.51.100.42"
+    assert is_cloudflare_ip(cf_ip) is True
+    assert is_whitelisted_ip(cf_ip) is False
+
+    guard = ActiveDefenseGuard(autoban_hours=24, cloudflare_autoban_seconds=3600)
+    assert guard.ban_ip(cf_ip, reason="honey-token:/.env") is True
+    assert guard.ban_ip(regular_ip, reason="honey-token:/.env") is True
+
+    # Cloudflare: host individual (/32), TTL <= 1h, vecina intacta
+    assert guard.is_banned(cf_ip) is True
+    assert guard.is_banned(cf_neighbor) is False
+    cf_ttl = guard.get_ban_ttl_remaining(cf_ip)
+    assert 3500.0 <= cf_ttl <= 3600.0
+
+    # IP no-CF mantiene TTL 24h
+    reg_ttl = guard.get_ban_ttl_remaining(regular_ip)
+    assert reg_ttl > 80000.0
+
+    # Simular expiración > 1h
+    guard._bans[cf_ip] -= 3601.0
+    assert guard.is_banned(cf_ip) is False

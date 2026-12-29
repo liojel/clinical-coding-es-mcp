@@ -30,6 +30,8 @@ _PHI_PATTERNS = tuple(
     for pattern in (
         r"\b[VEJPG](?:[-\s.]?\d){6,9}\b",
         r"\bP-[A-Z0-9]{5,18}\b",
+        r"\bID-[A-Z0-9]{4,20}\b",
+        r"\b(?:dni|nie|rut|curp|documento\s+de\s+identidad)\s*[:#]?\s*(?=[A-Z0-9.\-]*\d)[A-Z0-9.\-]{5,20}\b",
         r"\b(?:pasaporte|passport)\s*[:#]?\s*(?=[A-Z0-9]*\d)[A-Z0-9]{5,18}\b",
         r"\b(?:c[eé]dula|cedula|ci|v-?|e-?)\s*[:#]?\s*\d{1,2}[.\s]?\d{3}[.\s]?\d{3}\b",
         r"\b(?:historia\s*cl[ií]nica|n\.?[º°]?\s*hc|mrn)\s*[:#-]?\s*(?=[A-Z0-9\-]*\d)[A-Z0-9\-]{3,20}\b",

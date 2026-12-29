@@ -585,7 +585,13 @@ def _sanitize_extra_protocol_data(extra: dict[str, Any] | None) -> dict[str, Any
     return out
 
 
-_NID_LIKE_RE = re.compile(r"^(?:[VEPvep][-\s.]?[A-Za-z0-9.]{5,18}|\d{5,10})$")
+_NID_LIKE_RE = re.compile(
+    r"^(?:ID[-\s.]?[A-Za-z0-9.\-]{4,20}"
+    r"|[VEPvep][-\s.]?[A-Za-z0-9.]{5,18}"
+    r"|\d{5,10}"
+    r"|(?=[A-Za-z0-9.\-]*\d)(?=[A-Za-z0-9.\-]*[A-Za-z])[A-Za-z0-9.\-]{6,20})$",
+    re.IGNORECASE,
+)
 
 
 def _decrypt_case_row(
@@ -1975,7 +1981,7 @@ class AssistChatRequest(BaseModel):
 
 
 ASSIST_HIDDEN_PRICING_ROLES = frozenset({"directora_medica", "superadmin"})
-ASSIST_PWA_VERSION = "cardioasist-shell-v16"
+ASSIST_PWA_VERSION = "cardioasist-shell-v17"
 
 
 async def _resolve_clinical_user(request: Request) -> dict[str, Any] | None:

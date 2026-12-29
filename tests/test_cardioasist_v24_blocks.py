@@ -66,10 +66,13 @@ def test_national_id_crypto_validation_domain_separation_and_mask() -> None:
     assert format_and_validate_national_id("12345678") == "V-12345678"
     assert format_and_validate_national_id("E-82.345.678") == "E-82345678"
     assert format_and_validate_national_id("p ab-123456") == "P-AB123456"
+    assert format_and_validate_national_id("ID-12.345.678-A") == "ID-12345678A"
+    assert format_and_validate_national_id("id X-1234567-L") == "ID-X1234567L"
+    assert format_and_validate_national_id("ID 1098765432") == "ID-1098765432"
     assert format_and_validate_national_id("   ") is None
     assert format_and_validate_national_id(None) is None
 
-    for bad in ("V-12", "X-12345678", "P-ABCDEF", "abc"):
+    for bad in ("V-12", "X-12345678", "P-ABCDEF", "ID-ABCD", "abc"):
         with pytest.raises(ValueError):
             format_and_validate_national_id(bad)
 
@@ -79,6 +82,16 @@ def test_national_id_crypto_validation_domain_separation_and_mask() -> None:
     assert b1 == b2
     assert b1 != c.blind_index("V-12345678")
     assert c.blind_index_national_id("E-12345678") != b1
+    # Prefijo internacional ID alfanumérico (DNI/NIE/RUT/CC)
+    bi1 = c.blind_index_national_id("ID-12.345.678-A")
+    bi2 = c.blind_index_national_id("ID-12345678A")
+    assert bi1 == bi2
+    assert bi1 in c.blind_index_national_id_candidates("12345678A")
+    assert b1 in c.blind_index_national_id_candidates("12345678")
+    assert c.blind_index_national_id("E-12345678") in c.blind_index_national_id_candidates(
+        "12345678"
+    )
+    assert bi1 != b1
 
     # Cifrado AES-256-GCM con AAD ligada al case_code y field_name
     tok = c.encrypt_field("V-12345678", case_code="CM-2026-0001", field_name="national_id")
@@ -93,6 +106,7 @@ def test_national_id_crypto_validation_domain_separation_and_mask() -> None:
 
     assert mask_national_id("V-12345678") == "V-****5678"
     assert mask_national_id("P-AB123456") == "P-****3456"
+    assert mask_national_id("ID-12345678A") == "ID-*****678A"
     assert mask_national_id(None) is None
 
 
@@ -187,6 +201,30 @@ def test_national_id_crud_search_rbac_exports_and_assist_zero_phi() -> None:
             c.get("/v1/cardioasist/cases", params={"national_id": secret_pass}).json()["count"] == 1
         )
 
+        # Prefijo internacional ID (DNI alfanumérico) + búsqueda con y sin prefijo
+        r_intl = c.post(
+            "/v1/cardioasist/cases",
+            json=_base_case(
+                full_name="Paciente Internacional DNI",
+                mrn="HC-INTL-01",
+                national_id="ID-12.345.678-A",
+            ),
+        )
+        assert r_intl.status_code == 201
+        intl_code = r_intl.json()["case"]["case_code"]
+        assert r_intl.json()["case"]["national_id"] == "ID-12345678A"
+        assert r_intl.json()["case"]["national_id_masked"] == "ID-*****678A"
+        for params in (
+            {"national_id": "ID-12345678A"},
+            {"national_id": "12345678A"},
+            {"q": "12345678A"},
+        ):
+            rr_intl = c.get("/v1/cardioasist/cases", params=params)
+            assert rr_intl.status_code == 200 and rr_intl.json()["count"] == 1
+            assert rr_intl.json()["cases"][0]["case_code"] == intl_code
+            assert rr_intl.json()["cases"][0]["national_id_masked"] == "ID-*****678A"
+            assert "national_id" not in rr_intl.json()["cases"][0]
+
         # Exportaciones XLSX / CSV / ZIP / JSON -> PII=0 (sin cédula, ni enmascarada ni hash)
         for fmt in ("xlsx", "csv", "zip", "json"):
             ex = c.get("/v1/cardioasist/export", params={"format": fmt})
@@ -213,6 +251,9 @@ def test_national_id_crud_search_rbac_exports_and_assist_zero_phi() -> None:
                 "V-****6789",
                 secret_pass,
                 "P-****8877",
+                "12345678A",
+                "ID-12345678A",
+                "ID-*****678A",
                 raw_stored["phi_national_id_blind_idx"],
             ):
                 assert forbidden not in txt, (fmt, forbidden)
@@ -252,12 +293,15 @@ def test_national_id_crud_search_rbac_exports_and_assist_zero_phi() -> None:
             c.get("/v1/cardioasist/cases", params={"national_id": "82345678"}).json()["count"] == 1
         )
 
-        # Chat IA bloquea cédulas V/E, pasaporte P y N.º HC
+        # Chat IA bloquea cédulas V/E, pasaporte P, ID internacional, DNI y N.º HC
+        app.state.assist_limiter.per_min = 20
         for msg in (
             "Paciente con V-18.456.789",
             "Extranjero E-82345678",
             "Pasaporte AB123456",
             "P-ZX998877",
+            "ID-12345678A",
+            "DNI 12345678A",
             "Historia clínica HC-998877",
         ):
             rr = c.post("/v1/cardioasist/assist/chat", json={"message": msg})

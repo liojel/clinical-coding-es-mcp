@@ -62,11 +62,16 @@ def test_mcp_discovery_methods_bypass_x402_gate() -> None:
             assert resp.status_code == 200, (method, resp.status_code, resp.text)
             body = resp.json()
             assert body.get("jsonrpc") == "2.0"
-            assert "result" in body or body.get("error", {}).get("code") in (
-                -32601,
-                -32600,
-                -32602,
-            )
+            if method == "server/discover":
+                assert "result" in body and "error" not in body
+                assert body["result"]["name"] == "cloud.komodohosting.salud/clinical-coding-es-mcp"
+                assert len(body["result"]["tools"]) == 7
+            else:
+                assert "result" in body or body.get("error", {}).get("code") in (
+                    -32601,
+                    -32600,
+                    -32602,
+                )
 
 
 def test_mcp_initialize_and_tools_list_stay_public() -> None:

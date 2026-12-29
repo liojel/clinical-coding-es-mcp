@@ -311,7 +311,7 @@ def test_assist_bundle_lazy_and_pricing_fab() -> None:
         assert "/cardioasist/assist/widget.css" not in index
 
         sw = c.get("/cardioasist/sw.js").text
-        assert "cardioasist-shell-v16" in sw
+        assert "cardioasist-shell-v17" in sw
         assert "/cardioasist/assist/widget.js" not in sw
 
         pricing = c.get("/pricing")

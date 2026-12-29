@@ -232,7 +232,7 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 <div class="form-grid">
 <div class="span-2"><label for="f-full-name">Nombre completo *</label><input id="f-full-name" type="text" required /></div>
 <div><label for="f-mrn">N.º historia clínica *</label><input id="f-mrn" type="text" required /></div>
-<div><label for="f-nid-num">Cédula / Pasaporte</label><div class="reg-row"><select id="f-nid-type" aria-label="Tipo documento"><option value="V">V</option><option value="E">E</option><option value="P">P</option></select><input id="f-nid-num" type="text" placeholder="Ej. 12345678" /></div></div>
+<div><label for="f-nid-num">Documento de identidad</label><div class="reg-row"><select id="f-nid-type" aria-label="Tipo documento"><option value="V">V · Cédula</option><option value="E">E · Extranjero</option><option value="P">P · Pasaporte</option><option value="ID">ID · DNI / Otro país</option></select><input id="f-nid-num" type="text" placeholder="Ej. 12345678 o DNI" /></div></div>
 <div><label for="f-hospital">Hospital / centro</label><input id="f-hospital" type="text" /></div>
 <div><label for="f-age">Edad (años) *</label><input id="f-age" type="number" min="0" max="120" required /></div>
 <div>
@@ -559,7 +559,7 @@ Inicia sesión con tu cuenta clínica para consultar KPIs en tiempo real y expor
 </nav>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="/cardioasist/clinical.js?v=16" defer></script>
+<script src="/cardioasist/clinical.js?v=17" defer></script>
 <script src="/cardioasist/assist/fab.js?v=14" defer></script>
 <script src="/cardioasist/app.js?v=16" defer></script>
 </body>
