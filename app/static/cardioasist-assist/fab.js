@@ -81,7 +81,7 @@ menu: [
 { id: "whatsapp", label: "WhatsApp Soporte", action: "whatsapp", url: WA_URL },
 ],
 whatsapp: { display: WA_PHONE, url: WA_URL },
-pwa_version: "cardioasist-shell-v15",
+pwa_version: "cardioasist-shell-v16",
 };
 }
 

@@ -41,7 +41,7 @@ menu: [
 ],
 whatsapp: { display: WA_PHONE, url: WA_URL },
 disclaimer: DISCLAIMER_DEFAULT,
-pwa_version: "cardioasist-shell-v15",
+pwa_version: "cardioasist-shell-v16",
 };
 }
 

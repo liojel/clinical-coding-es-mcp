@@ -46,6 +46,75 @@ def normalize_mrn(value: str | None) -> str:
     return re.sub(r"[\s\-_/\.]+", "", value.strip().upper())
 
 
+def format_and_validate_national_id(value: str | None) -> str | None:
+    """Valida y normaliza cédula (V-/E-, 5–10 dígitos) o pasaporte (P-, 5–18 alfanum)."""
+    if value is None:
+        return None
+    cleaned = str(value).strip().upper()
+    if cleaned == "":
+        return None
+    compact = re.sub(r"[\s\-_/\.]+", "", cleaned)
+    if re.fullmatch(r"\d{5,10}", compact):
+        return f"V-{compact}"
+    if compact and compact[0] in {"V", "E"}:
+        body = compact[1:]
+        if re.fullmatch(r"\d{5,10}", body):
+            return f"{compact[0]}-{body}"
+    if compact and compact[0] == "P":
+        body = compact[1:]
+        if re.fullmatch(r"[A-Z0-9]{5,18}", body) and re.search(r"\d", body):
+            return f"P-{body}"
+    raise ValueError("Cédula inválida. Usa V-/E- (5–10 dígitos) o P- (pasaporte).")
+
+
+def normalize_national_id(value: str | None) -> str:
+    """Normaliza documento de identidad para blind index/búsqueda exacta."""
+    if not value:
+        return ""
+    compact = re.sub(r"[\s\-_/\.]+", "", str(value).strip().upper())
+    if not compact:
+        return ""
+    if re.fullmatch(r"\d{5,10}", compact):
+        return f"V{compact}"
+    return compact
+
+
+def national_id_search_candidates(value: str | None) -> list[str]:
+    """Devuelve candidatos normalizados para búsqueda exacta por índice ciego."""
+    if not value:
+        return []
+    compact = re.sub(r"[\s\-_/\.]+", "", str(value).strip().upper())
+    if not compact:
+        return []
+    if compact[0] in {"V", "E"} and re.fullmatch(r"\d{5,10}", compact[1:]):
+        return [compact]
+    if compact[0] == "P" and re.fullmatch(r"[A-Z0-9]{5,18}", compact[1:]):
+        return [compact]
+    if re.fullmatch(r"\d{5,10}", compact):
+        return [f"V{compact}", f"E{compact}"]
+    return []
+
+
+def mask_national_id(value: str | None) -> str | None:
+    """Enmascara documento de identidad para listados UI (ej. V-12345678 -> V-****5678)."""
+    if not value:
+        return None
+    cleaned = str(value).strip().upper()
+    if not cleaned:
+        return None
+    if len(cleaned) >= 3 and cleaned[0] in {"V", "E", "P"} and cleaned[1] == "-":
+        prefix, body = cleaned[:2], cleaned[2:]
+    elif cleaned[0] in {"V", "E", "P"} and len(cleaned) > 2:
+        prefix, body = f"{cleaned[0]}-", cleaned[1:]
+    else:
+        prefix, body = "", cleaned
+    if len(body) > 4:
+        return f"{prefix}{'*' * (len(body) - 4)}{body[-4:]}"
+    if len(body) > 2:
+        return f"{prefix}{'*' * (len(body) - 2)}{body[-2:]}"
+    return f"{prefix}{'*' * len(body)}"
+
+
 class PhiCipher:
     """Cifrador AES-256-GCM con AAD ligada a (case_code, field_name) y rotación v1."""
 
@@ -58,6 +127,7 @@ class PhiCipher:
             if item:
                 self._legacy_aes.append(AESGCM(_decode_key(item)))
         self._blind_subkey = hashlib.sha256(b"phi-blind-idx:" + self._primary_key).digest()
+        self._nid_blind_subkey = hashlib.sha256(b"phi-nid-blind-idx:" + self._primary_key).digest()
 
     @staticmethod
     def _build_aad(case_code: str, field_name: str) -> bytes:
@@ -116,6 +186,19 @@ class PhiCipher:
         if not norm:
             return None
         return hmac.new(self._blind_subkey, norm.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def blind_index_national_id(self, value: str | None) -> str | None:
+        norm = normalize_national_id(value)
+        if not norm:
+            return None
+        return hmac.new(self._nid_blind_subkey, norm.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def blind_index_national_id_candidates(self, value: str | None) -> list[str]:
+        candidates = national_id_search_candidates(value)
+        return [
+            hmac.new(self._nid_blind_subkey, c.encode("utf-8"), hashlib.sha256).hexdigest()
+            for c in candidates
+        ]
 
 
 def hash_clinical_password(password: str) -> str:

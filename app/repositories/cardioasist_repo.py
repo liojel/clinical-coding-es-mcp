@@ -17,6 +17,8 @@ CASE_MUTABLE_COLUMNS = (
     "phi_medical_record_enc",
     "phi_hospital_enc",
     "phi_mrn_blind_idx",
+    "phi_national_id_enc",
+    "phi_national_id_blind_idx",
     "age_years",
     "sex",
     "weight_kg",
@@ -725,6 +727,7 @@ class CardioAsistRepository:
         date_from: date | None = None,
         date_to: date | None = None,
         mrn_blind_idx: str | None = None,
+        national_id_blind_idxs: list[str] | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
@@ -760,6 +763,17 @@ class CardioAsistRepository:
         if mrn_blind_idx:
             clauses.append("phi_mrn_blind_idx = :mrn_blind_idx")
             params["mrn_blind_idx"] = mrn_blind_idx
+        if national_id_blind_idxs:
+            if len(national_id_blind_idxs) == 1:
+                clauses.append("phi_national_id_blind_idx = :nid_idx_0")
+                params["nid_idx_0"] = national_id_blind_idxs[0]
+            else:
+                ph_names = []
+                for idx_i, val_i in enumerate(national_id_blind_idxs):
+                    pname = f"nid_idx_{idx_i}"
+                    ph_names.append(f":{pname}")
+                    params[pname] = val_i
+                clauses.append(f"phi_national_id_blind_idx IN ({', '.join(ph_names)})")
 
         sql = text(
             "SELECT * FROM public.cardioasist_cases "

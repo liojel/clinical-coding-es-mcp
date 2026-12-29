@@ -385,6 +385,7 @@ class FakeCardioAsistRepo:
         date_from: date | None = None,
         date_to: date | None = None,
         mrn_blind_idx: str | None = None,
+        national_id_blind_idxs: list[str] | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
@@ -405,6 +406,11 @@ class FakeCardioAsistRepo:
             if management_type and row.get("management_type", "quirurgico") != management_type:
                 continue
             if mrn_blind_idx and row.get("phi_mrn_blind_idx") != mrn_blind_idx:
+                continue
+            if (
+                national_id_blind_idxs
+                and row.get("phi_national_id_blind_idx") not in set(national_id_blind_idxs)
+            ):
                 continue
             idx_date = row.get("surgery_date") or row.get("evaluation_date") or ""
             if date_from and idx_date < date_from.isoformat():

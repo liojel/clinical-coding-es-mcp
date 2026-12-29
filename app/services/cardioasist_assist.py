@@ -29,7 +29,11 @@ _PHI_PATTERNS = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
         r"\b[VEJPG](?:[-\s.]?\d){6,9}\b",
+        r"\bP-[A-Z0-9]{5,18}\b",
+        r"\b(?:pasaporte|passport)\s*[:#]?\s*(?=[A-Z0-9]*\d)[A-Z0-9]{5,18}\b",
         r"\b(?:c[eé]dula|cedula|ci|v-?|e-?)\s*[:#]?\s*\d{1,2}[.\s]?\d{3}[.\s]?\d{3}\b",
+        r"\b(?:historia\s*cl[ií]nica|n\.?[º°]?\s*hc|mrn)\s*[:#-]?\s*(?=[A-Z0-9\-]*\d)[A-Z0-9\-]{3,20}\b",
+        r"\bhc\s*[:#-]\s*(?=[A-Z0-9\-]*\d)[A-Z0-9\-]{3,20}\b",
         r"\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b",
         r"(?:\+?58[\s-]?)?(?:0)?4(?:12|14|16|24|26)[\s-]?\d{3}[\s-]?\d{4}\b",
         r"(?<!\d)\+\d{10,15}(?!\d)",

@@ -462,6 +462,8 @@ def create_app(
             or path.startswith("/v1/cardioasist/cie10/")
             or path == "/v1/cardioasist/stats"
             or path == "/v1/cardioasist/export"
+            or path == "/v1/cardioasist/protocols"
+            or path.startswith("/v1/cardioasist/protocols/")
             or path.startswith("/v1/cardioasist/assist/")
         )
         is_tracked_route = (

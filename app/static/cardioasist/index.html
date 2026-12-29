@@ -192,7 +192,7 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 <button id="new-case-btn" type="button" class="btn-primary">+ Nuevo caso</button>
 </div>
 <form id="case-filter-form" class="filter-grid">
-<input id="case-search" type="search" placeholder="Buscar CV-/CM-, nombre o historia..." />
+<input id="case-search" type="search" placeholder="Buscar CV-/CM-, nombre, HC o cédula..." />
 <select id="case-filter-mgmt" aria-label="Manejo">
 <option value="">Todos</option>
 <option value="quirurgico">Quirúrgico (CV-)</option>
@@ -232,6 +232,7 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 <div class="form-grid">
 <div class="span-2"><label for="f-full-name">Nombre completo *</label><input id="f-full-name" type="text" required /></div>
 <div><label for="f-mrn">N.º historia clínica *</label><input id="f-mrn" type="text" required /></div>
+<div><label for="f-nid-num">Cédula / Pasaporte</label><div class="reg-row"><select id="f-nid-type" aria-label="Tipo documento"><option value="V">V</option><option value="E">E</option><option value="P">P</option></select><input id="f-nid-num" type="text" placeholder="Ej. 12345678" /></div></div>
 <div><label for="f-hospital">Hospital / centro</label><input id="f-hospital" type="text" /></div>
 <div><label for="f-age">Edad (años) *</label><input id="f-age" type="number" min="0" max="120" required /></div>
 <div>
@@ -279,6 +280,7 @@ Inicia sesión con tu cuenta clínica (ej. <code>dra.cardio</code>) para ver o c
 <select id="f-smoking"><option value="nunca">Nunca</option><option value="exfumador">Exfumador</option><option value="activo">Activo</option></select>
 </div>
 </div>
+<div id="dx-protocol-slot" hidden></div>
 <div id="medical-plan-box" class="cond-box" hidden>
 <div class="cond-title">Evaluación y plan médico (no quirúrgico)</div>
 <div class="form-grid">
@@ -557,8 +559,8 @@ Inicia sesión con tu cuenta clínica para consultar KPIs en tiempo real y expor
 </nav>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="/cardioasist/clinical.js?v=15" defer></script>
+<script src="/cardioasist/clinical.js?v=16" defer></script>
 <script src="/cardioasist/assist/fab.js?v=14" defer></script>
-<script src="/cardioasist/app.js?v=8" defer></script>
+<script src="/cardioasist/app.js?v=16" defer></script>
 </body>
 </html>

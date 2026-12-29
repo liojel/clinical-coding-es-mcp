@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 import secrets
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
@@ -12,7 +13,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.api.cardioasist import _is_expired_iso, _session_public_info
 from app.config import Settings
@@ -64,10 +65,19 @@ from app.services.cardioasist_export import (
     build_raw_json_export,
     build_xlsx_export,
 )
+from app.services.cardioasist_protocols import (
+    PROTOCOLS_CATALOG_VERSION,
+    list_protocols_summary,
+    match_protocol,
+    sanitize_protocol_payload,
+)
 from app.services.crypto_billing import verify_bsc_token_receipt
 from app.services.phi_crypto import (
     PhiCipher,
+    format_and_validate_national_id,
     hash_clinical_password,
+    mask_national_id,
+    normalize_national_id,
     verify_clinical_password,
 )
 
@@ -145,6 +155,7 @@ class CaseCreateRequest(BaseModel):
     # Pestaña 1 — Identificación (PHI) y demografía
     full_name: str = Field(..., min_length=2, max_length=180)
     medical_record: str = Field(..., min_length=1, max_length=80)
+    national_id: str | None = Field(default=None, max_length=32)
     hospital: str | None = Field(default=None, max_length=160)
     age_years: int = Field(..., ge=0, le=120)
     sex: Literal["M", "F", "O"]
@@ -231,6 +242,11 @@ class CaseCreateRequest(BaseModel):
     evolution_notes: str | None = Field(default=None, max_length=10000)
     extra_protocol_data: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("national_id")
+    @classmethod
+    def _validate_create_national_id(cls, value: str | None) -> str | None:
+        return format_and_validate_national_id(value)
+
     @model_validator(mode="after")
     def _check_management_fields(self) -> CaseCreateRequest:
         if self.management_type == "quirurgico":
@@ -254,6 +270,7 @@ class CaseUpdateRequest(BaseModel):
     record_status: Literal["draft", "completed", "archived"] | None = None
     full_name: str | None = Field(default=None, min_length=2, max_length=180)
     medical_record: str | None = Field(default=None, min_length=1, max_length=80)
+    national_id: str | None = Field(default=None, max_length=32)
     hospital: str | None = Field(default=None, max_length=160)
     age_years: int | None = Field(default=None, ge=0, le=120)
     sex: Literal["M", "F", "O"] | None = None
@@ -331,6 +348,11 @@ class CaseUpdateRequest(BaseModel):
     mortality_30d: bool | None = None
     evolution_notes: str | None = Field(default=None, max_length=10000)
     extra_protocol_data: dict[str, Any] | None = None
+
+    @field_validator("national_id")
+    @classmethod
+    def _validate_update_national_id(cls, value: str | None) -> str | None:
+        return format_and_validate_national_id(value)
 
 
 class FollowupUpsertRequest(BaseModel):
@@ -552,7 +574,23 @@ async def require_clinical_auth(request: Request) -> dict[str, Any]:
     return user
 
 
-def _decrypt_case_row(row: dict[str, Any], cipher: PhiCipher) -> dict[str, Any]:
+def _sanitize_extra_protocol_data(extra: dict[str, Any] | None) -> dict[str, Any]:
+    out = dict(extra or {})
+    if "_pathology_protocol" in out:
+        sanitized = sanitize_protocol_payload(out.get("_pathology_protocol"))
+        if sanitized is None:
+            out.pop("_pathology_protocol", None)
+        else:
+            out["_pathology_protocol"] = sanitized
+    return out
+
+
+_NID_LIKE_RE = re.compile(r"^(?:[VEPvep][-\s.]?[A-Za-z0-9.]{5,18}|\d{5,10})$")
+
+
+def _decrypt_case_row(
+    row: dict[str, Any], cipher: PhiCipher, *, mask_only_national_id: bool = False
+) -> dict[str, Any]:
     cc = str(row["case_code"])
     out = {k: v for k, v in row.items() if not k.startswith("phi_") and k != "id"}
     out["full_name"] = cipher.decrypt_field(
@@ -561,6 +599,12 @@ def _decrypt_case_row(row: dict[str, Any], cipher: PhiCipher) -> dict[str, Any]:
     out["medical_record"] = cipher.decrypt_field(
         row.get("phi_medical_record_enc"), case_code=cc, field_name="medical_record"
     )
+    nid = cipher.decrypt_field(
+        row.get("phi_national_id_enc"), case_code=cc, field_name="national_id"
+    )
+    out["national_id_masked"] = mask_national_id(nid)
+    if not mask_only_national_id:
+        out["national_id"] = nid
     out["hospital"] = cipher.decrypt_field(
         row.get("phi_hospital_enc"), case_code=cc, field_name="hospital"
     )
@@ -1112,6 +1156,7 @@ async def list_cases(
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     mrn: str | None = Query(default=None, max_length=80),
+    national_id: str | None = Query(default=None, max_length=40),
     q: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
@@ -1119,22 +1164,61 @@ async def list_cases(
 ) -> JSONResponse:
     repo, cipher = _get_repo_and_cipher(request)
     mrn_idx = cipher.blind_index(mrn) if mrn else None
-    rows = await repo.list_cases(
-        owner_user_id=_owner_scope(user),
-        is_demo=_is_demo_user(user),
-        branch=branch,
-        priority=priority,
-        status=status,
-        management_type=management_type,
-        date_from=date_from,
-        date_to=date_to,
-        mrn_blind_idx=mrn_idx,
-        limit=limit,
-        offset=offset,
-    )
-    items = [_decrypt_case_row(r, cipher) for r in rows]
-    if q and q.strip():
-        needle = q.strip().lower()
+    nid_idxs: list[str] | None = None
+    if national_id and national_id.strip():
+        nid_idxs = cipher.blind_index_national_id_candidates(national_id)
+        if not nid_idxs:
+            return JSONResponse(
+                status_code=200,
+                content={"count": 0, "cases": []},
+                headers=CLINICAL_HEADERS,
+            )
+
+    owner_id = _owner_scope(user)
+    is_demo = _is_demo_user(user)
+    q_clean = q.strip() if q and q.strip() else ""
+    rows: list[dict[str, Any]] | None = None
+
+    if q_clean and not mrn_idx and not nid_idxs and _NID_LIKE_RE.fullmatch(q_clean):
+        q_nid_idxs = cipher.blind_index_national_id_candidates(q_clean)
+        if q_nid_idxs:
+            nid_rows = await repo.list_cases(
+                owner_user_id=owner_id,
+                is_demo=is_demo,
+                branch=branch,
+                priority=priority,
+                status=status,
+                management_type=management_type,
+                date_from=date_from,
+                date_to=date_to,
+                national_id_blind_idxs=q_nid_idxs,
+                limit=limit,
+                offset=offset,
+            )
+            if nid_rows:
+                rows = nid_rows
+                q_clean = ""
+
+    if rows is None:
+        rows = await repo.list_cases(
+            owner_user_id=owner_id,
+            is_demo=is_demo,
+            branch=branch,
+            priority=priority,
+            status=status,
+            management_type=management_type,
+            date_from=date_from,
+            date_to=date_to,
+            mrn_blind_idx=mrn_idx,
+            national_id_blind_idxs=nid_idxs,
+            limit=limit,
+            offset=offset,
+        )
+
+    items = [_decrypt_case_row(r, cipher, mask_only_national_id=False) for r in rows]
+    if q_clean:
+        needle = q_clean.lower()
+        norm_q = normalize_national_id(q_clean)
         items = [
             it
             for it in items
@@ -1143,7 +1227,13 @@ async def list_cases(
             or needle in str(it.get("medical_record") or "").lower()
             or needle in str(it.get("primary_dx_label") or "").lower()
             or needle in str(it.get("primary_proc_label") or "").lower()
+            or (
+                bool(norm_q)
+                and norm_q in normalize_national_id(it.get("national_id"))
+            )
         ]
+    for it in items:
+        it.pop("national_id", None)
     return JSONResponse(
         status_code=200,
         content={"count": len(items), "cases": items},
@@ -1203,19 +1293,26 @@ async def create_case(
     db_data = {
         k: v
         for k, v in raw.items()
-        if k not in {"full_name", "medical_record", "hospital", "evolution_notes"}
+        if k not in {"full_name", "medical_record", "national_id", "hospital", "evolution_notes"}
     }
     db_data["is_demo"] = is_demo
+    db_data["extra_protocol_data"] = _sanitize_extra_protocol_data(
+        db_data.get("extra_protocol_data")
+    )
     db_data["phi_full_name_enc"] = cipher.encrypt_field(
         payload.full_name, case_code=case_code, field_name="full_name"
     )
     db_data["phi_medical_record_enc"] = cipher.encrypt_field(
         payload.medical_record, case_code=case_code, field_name="medical_record"
     )
+    db_data["phi_national_id_enc"] = cipher.encrypt_field(
+        payload.national_id, case_code=case_code, field_name="national_id"
+    )
     db_data["phi_hospital_enc"] = cipher.encrypt_field(
         payload.hospital, case_code=case_code, field_name="hospital"
     )
     db_data["phi_mrn_blind_idx"] = cipher.blind_index(payload.medical_record)
+    db_data["phi_national_id_blind_idx"] = cipher.blind_index_national_id(payload.national_id)
     db_data["phi_evolution_notes_enc"] = cipher.encrypt_field(
         payload.evolution_notes, case_code=case_code, field_name="evolution_notes"
     )
@@ -1297,6 +1394,13 @@ async def update_case(
                 v, case_code=cc, field_name="medical_record"
             )
             updates["phi_mrn_blind_idx"] = cipher.blind_index(v)
+        elif k == "national_id":
+            updates["phi_national_id_enc"] = cipher.encrypt_field(
+                v, case_code=cc, field_name="national_id"
+            )
+            updates["phi_national_id_blind_idx"] = cipher.blind_index_national_id(v)
+        elif k == "extra_protocol_data" and v is not None:
+            updates["extra_protocol_data"] = _sanitize_extra_protocol_data(v)
         elif k == "hospital":
             updates["phi_hospital_enc"] = cipher.encrypt_field(
                 v, case_code=cc, field_name="hospital"
@@ -1414,6 +1518,41 @@ async def upsert_case_followup(
 # ----------------------------------------------------------------------
 # Estadísticas quirúrgicas y exportación científica 100% anonimizada
 # ----------------------------------------------------------------------
+@router.get("/v1/cardioasist/protocols")
+async def get_clinical_protocols(
+    full: bool = Query(default=False),
+    user: dict[str, Any] = Depends(require_clinical_auth),
+) -> JSONResponse:
+    del user  # solo autenticación clínica
+    return JSONResponse(
+        status_code=200,
+        content=list_protocols_summary(include_full=full),
+        headers=CLINICAL_HEADERS,
+    )
+
+
+@router.get("/v1/cardioasist/protocols/match")
+async def match_clinical_protocol(
+    code: str | None = Query(default=None, max_length=32),
+    label: str | None = Query(default=None, max_length=260),
+    protocol_id: str | None = Query(default=None, max_length=64),
+    user: dict[str, Any] = Depends(require_clinical_auth),
+) -> JSONResponse:
+    del user  # solo autenticación clínica
+    matched = match_protocol(code=code, label=label, protocol_id=protocol_id)
+    summary = list_protocols_summary(include_full=False)
+    return JSONResponse(
+        status_code=200,
+        content={
+            "matched": matched is not None,
+            "protocol": matched,
+            "catalog_version": PROTOCOLS_CATALOG_VERSION,
+            "available": summary["available"],
+        },
+        headers=CLINICAL_HEADERS,
+    )
+
+
 @router.get("/v1/cardioasist/cie10/search")
 async def clinical_cie10_search(
     request: Request,
@@ -1836,7 +1975,7 @@ class AssistChatRequest(BaseModel):
 
 
 ASSIST_HIDDEN_PRICING_ROLES = frozenset({"directora_medica", "superadmin"})
-ASSIST_PWA_VERSION = "cardioasist-shell-v15"
+ASSIST_PWA_VERSION = "cardioasist-shell-v16"
 
 
 async def _resolve_clinical_user(request: Request) -> dict[str, Any] | None:

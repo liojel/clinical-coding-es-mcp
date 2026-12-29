@@ -68,7 +68,40 @@ resetToken: "",
 cycle: "annual",
 plansCatalog: null,
 pmInfo: null,
+pendingProto: null,
 };
+let protoModPromise = null, protoDebounce = null;
+function ensureProtocolsMod() {
+if (window.CardioAsistProtocols) return Promise.resolve(window.CardioAsistProtocols);
+if (protoModPromise) return protoModPromise;
+protoModPromise = new Promise((res, rej) => {
+const h = "/cardioasist/protocols/protocols.css?v=16";
+if (!document.querySelector(`link[href="${h}"]`)) {
+const l = document.createElement("link"); l.rel = "stylesheet"; l.href = h; document.head.appendChild(l);
+}
+const s = document.createElement("script"); s.src = "/cardioasist/protocols/protocols.js?v=16"; s.async = true;
+s.onload = () => res(window.CardioAsistProtocols || null);
+s.onerror = () => { protoModPromise = null; rej(new Error("proto_err")); };
+document.head.appendChild(s);
+});
+return protoModPromise;
+}
+function triggerProtocolMatch(savedState) {
+const code = ($("f-dx-code").value || "").trim(), label = ($("f-dx-label").value || "").trim();
+if (savedState !== undefined) clinState.pendingProto = savedState || null;
+const saved = savedState !== undefined ? savedState : clinState.pendingProto;
+ensureProtocolsMod().then((m) => { if (m) m.matchAndRender({ code, label, savedState: saved || null }); }).catch(() => {});
+}
+function buildNationalId() {
+const raw = ($("f-nid-num").value || "").trim().toUpperCase();
+if (!raw) return null;
+return /^[VEP][-\s.]?[A-Z0-9]/i.test(raw) && !/^[A-Z]{2,}/.test(raw) ? raw : `${$("f-nid-type").value || "V"}-${raw}`;
+}
+function setNationalIdFields(nid) {
+const m = nid ? String(nid).trim().toUpperCase().match(/^([VEP])[-.\s]*(.+)$/) : null;
+$("f-nid-type").value = m ? m[1] : "V";
+$("f-nid-num").value = m ? m[2] : (nid ? String(nid).trim().toUpperCase() : "");
+}
 function planLabel(tier) {
 return ({
 founder_courtesy: "Cortesía Fundador",
@@ -283,6 +316,7 @@ b.classList.toggle("active", b.dataset.ctab === String(num));
 document.querySelectorAll(".ctab-pane").forEach((p) => {
 p.hidden = p.dataset.ctabPane !== String(num);
 });
+if (String(num) === "2") triggerProtocolMatch();
 clearCaseFormError();
 }
 function addProtoRow(key = "", val = "") {
@@ -309,6 +343,10 @@ const k = inputs[0].value.trim();
 const v = inputs[1].value.trim();
 if (k) out[k] = v;
 });
+const pState = window.CardioAsistProtocols
+? window.CardioAsistProtocols.collectState()
+: clinState.pendingProto;
+if (pState && pState.protocol_id) out._pathology_protocol = pState;
 return out;
 }
 function parseDevices() {
@@ -364,6 +402,7 @@ b.addEventListener("click", () => {
 $(codeId).value = it.code;
 $(labelId).value = it.title;
 box.replaceChildren();
+if (codeId === "f-dx-code") triggerProtocolMatch(null);
 });
 box.appendChild(b);
 });
@@ -373,7 +412,11 @@ if (err.message !== "UNAUTHORIZED") box.appendChild(el("div", "error-text", err.
 }
 function resetEditor() {
 clinState.editingCode = null;
+clinState.pendingProto = null;
 $("case-form").reset();
+setNationalIdFields(null);
+if (window.CardioAsistProtocols) window.CardioAsistProtocols.reset();
+else { const sl = $("dx-protocol-slot"); if (sl) { sl.replaceChildren(); sl.hidden = true; } }
 $("f-mgmt").value = "medico";
 $("f-bmi").value = "";
 const today = todayIso();
@@ -400,6 +443,7 @@ $("editor-title").textContent = `Caso ${c.case_code}`;
 $("editor-subtitle").textContent = `${isMed ? "Médico" : "Quirúrgico"} · ${c.branch === "vascular" ? "Vascular" : "Cardíaca"} · ${refDate}`;
 $("f-full-name").value = c.full_name || "";
 $("f-mrn").value = c.medical_record || "";
+setNationalIdFields(c.national_id || "");
 $("f-hospital").value = c.hospital || "";
 $("f-age").value = c.age_years ?? "";
 $("f-sex").value = c.sex || "M";
@@ -461,13 +505,17 @@ $("cp-amp").checked = Boolean(c.comp_major_amputation);
 $("f-notes").value = c.evolution_notes || "";
 $("proto-rows").replaceChildren();
 const extra = c.extra_protocol_data || {};
-Object.keys(extra).forEach((k) => addProtoRow(k, extra[k]));
+const savedProto = extra._pathology_protocol || null;
+clinState.pendingProto = savedProto;
+Object.keys(extra).forEach((k) => { if (k !== "_pathology_protocol") addProtoRow(k, extra[k]); });
 renderFollowups(followups || [], isMed);
 $("delete-case-btn").hidden = false;
 $("followup-box").hidden = false;
 syncBranchFields();
 syncManagementFields();
 switchCtab(1);
+if (savedProto || c.primary_dx_code) triggerProtocolMatch(savedProto);
+else if (window.CardioAsistProtocols) window.CardioAsistProtocols.reset();
 }
 function renderFollowups(list, isMed) {
 const box = $("followup-list");
@@ -509,6 +557,7 @@ evaluation_date: evaluationDate,
 management_plan: strOrNull("f-mgmt-plan"),
 full_name: $("f-full-name").value.trim(),
 medical_record: $("f-mrn").value.trim(),
+national_id: buildNationalId(),
 hospital: strOrNull("f-hospital"),
 age_years: intOrNull("f-age") ?? 0,
 sex: $("f-sex").value,
@@ -614,6 +663,7 @@ brg.appendChild(el("span", "badge ok", c.branch === "vascular" ? "Vascular" : "C
 brg.appendChild(el("span", "badge", c.priority));
 if (isMed && c.management_plan) brg.appendChild(el("span", "badge", PLAN_LABELS[c.management_plan] || c.management_plan));
 brg.appendChild(el("span", "badge", `HC: ${c.medical_record || "—"}`));
+if (c.national_id_masked) brg.appendChild(el("span", "badge", `CI: ${c.national_id_masked}`));
 card.appendChild(brg);
 const btn = el("button", "btn-secondary tiny", "Abrir ficha");
 btn.type = "button";
@@ -871,6 +921,15 @@ searchCie($("dx-search").value, "diagnostico", "dx-suggestions", "f-dx-code", "f
 $("pcs-search-btn").addEventListener("click", () =>
 searchCie($("pcs-search").value, "procedimiento", "pcs-suggestions", "f-proc-code", "f-proc-label")
 );
+["f-dx-code", "f-dx-label"].forEach((id) => {
+const n = $(id);
+if (!n) return;
+n.addEventListener("input", () => {
+window.clearTimeout(protoDebounce);
+protoDebounce = window.setTimeout(() => triggerProtocolMatch(), 300);
+});
+n.addEventListener("change", () => triggerProtocolMatch());
+});
 $("case-form").addEventListener("submit", async (ev) => {
 ev.preventDefault();
 if (!validateCaseForm()) return;

@@ -334,6 +334,8 @@ CREATE TABLE IF NOT EXISTS public.cardioasist_cases (
     phi_medical_record_enc     text NOT NULL,
     phi_hospital_enc           text,
     phi_mrn_blind_idx          char(64),
+    phi_national_id_enc        text,
+    phi_national_id_blind_idx  char(64),
     age_years                  smallint NOT NULL CHECK (age_years BETWEEN 0 AND 120),
     sex                        char(1) NOT NULL CHECK (sex IN ('M', 'F', 'O')),
     weight_kg                  numeric(5,2) CHECK (weight_kg BETWEEN 1 AND 350),
@@ -439,6 +441,9 @@ CREATE INDEX IF NOT EXISTS idx_ca_cases_branch_date
     ON public.cardioasist_cases (branch, surgery_date DESC) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_ca_cases_mrn_blind
     ON public.cardioasist_cases (owner_user_id, phi_mrn_blind_idx) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_ca_cases_owner_nid_blind
+    ON public.cardioasist_cases (owner_user_id, is_demo, phi_national_id_blind_idx)
+    WHERE deleted_at IS NULL AND phi_national_id_blind_idx IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ca_cases_extra_gin
     ON public.cardioasist_cases USING gin (extra_protocol_data jsonb_path_ops);
 

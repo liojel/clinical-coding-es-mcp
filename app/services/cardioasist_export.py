@@ -622,6 +622,9 @@ _FORBIDDEN_EXPORT_KEYS = frozenset(
     {
         "full_name",
         "medical_record",
+        "national_id",
+        "national_id_masked",
+        "cedula",
         "numero_historia",
         "nombre_completo",
         "hospital",
@@ -629,6 +632,8 @@ _FORBIDDEN_EXPORT_KEYS = frozenset(
         "notes",
         "phi_full_name_enc",
         "phi_medical_record_enc",
+        "phi_national_id_enc",
+        "phi_national_id_blind_idx",
         "phi_hospital_enc",
         "phi_mrn_blind_idx",
         "phi_evolution_notes_enc",
@@ -636,10 +641,47 @@ _FORBIDDEN_EXPORT_KEYS = frozenset(
     }
 )
 
+_FORBIDDEN_PROTO_SUBSTRINGS = ("nombre", "cedula", "national_id", "mrn", "nota", "note", "hospital")
+
 
 def _safe_proto_key(raw: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_]+", "_", str(raw).strip().lower()).strip("_")
     return cleaned or "campo"
+
+
+def _is_forbidden_proto_key(key: str) -> bool:
+    sk = _safe_proto_key(key)
+    if sk in _FORBIDDEN_EXPORT_KEYS:
+        return True
+    return any(sub in sk for sub in _FORBIDDEN_PROTO_SUBSTRINGS)
+
+
+def _extract_safe_extra(extra: Any) -> dict[str, Any]:
+    norm_extra: dict[str, Any] = {}
+    if not isinstance(extra, dict):
+        return norm_extra
+    for k, v in extra.items():
+        if k == "_pathology_protocol":
+            if isinstance(v, dict):
+                pid = v.get("protocol_id")
+                if pid:
+                    norm_extra["patologia_protocolo"] = str(pid)
+                sev = v.get("severity")
+                if sev:
+                    norm_extra["patologia_severidad"] = str(sev)
+                params = v.get("params")
+                if isinstance(params, dict):
+                    for pk, pv in params.items():
+                        if _is_forbidden_proto_key(str(pk)):
+                            continue
+                        sk_p = f"pat_{_safe_proto_key(str(pk))}"
+                        norm_extra[sk_p] = pv
+            continue
+        sk = _safe_proto_key(str(k))
+        if sk in _FORBIDDEN_EXPORT_KEYS:
+            continue
+        norm_extra[sk] = v
+    return norm_extra
 
 
 def _fmt_bool(val: Any) -> int | str:
@@ -684,16 +726,14 @@ def prepare_anonymized_dataset(
     """Prepara filas anonimizadas, seguimientos y diccionario dinámico incluyendo JSONB proto_*."""
     proto_keys: list[str] = []
     seen_proto: set[str] = set()
+    normalized_extras: list[dict[str, Any]] = []
     for row in cases:
-        extra = row.get("extra_protocol_data") or {}
-        if isinstance(extra, dict):
-            for k in extra:
-                sk = _safe_proto_key(k)
-                if sk in _FORBIDDEN_EXPORT_KEYS:
-                    continue
-                if sk not in seen_proto:
-                    seen_proto.add(sk)
-                    proto_keys.append(sk)
+        norm_extra = _extract_safe_extra(row.get("extra_protocol_data") or {})
+        normalized_extras.append(norm_extra)
+        for sk in norm_extra:
+            if sk not in seen_proto:
+                seen_proto.add(sk)
+                proto_keys.append(sk)
     proto_keys.sort()
 
     core_cols = [entry["variable"] for entry in CORE_VARIABLE_DICTIONARY]
@@ -701,7 +741,7 @@ def prepare_anonymized_dataset(
     headers = core_cols + proto_cols
 
     case_rows: list[list[Any]] = []
-    for row in cases:
+    for row, norm_extra in zip(cases, normalized_extras, strict=False):
         vals: list[Any] = []
         for col in core_cols:
             raw_val = row.get(col)
@@ -714,13 +754,6 @@ def prepare_anonymized_dataset(
             else:
                 vals.append(_fmt_scalar(raw_val))
 
-        extra = row.get("extra_protocol_data") or {}
-        norm_extra: dict[str, Any] = {}
-        if isinstance(extra, dict):
-            for k, v in extra.items():
-                sk = _safe_proto_key(k)
-                if sk not in _FORBIDDEN_EXPORT_KEYS:
-                    norm_extra[sk] = v
         for sk in proto_keys:
             vals.append(_fmt_scalar(norm_extra.get(sk)))
         case_rows.append(vals)

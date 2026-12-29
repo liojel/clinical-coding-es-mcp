@@ -24,12 +24,18 @@ router = APIRouter(tags=["CardioAsist PWA"])
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "cardioasist"
 ASSIST_STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "cardioasist-assist"
+PROTOCOLS_STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "cardioasist-protocols"
 
 ALLOWED_ASSIST_ASSETS: dict[str, str] = {
     "fab.js": "application/javascript; charset=utf-8",
     "fab.css": "text/css; charset=utf-8",
     "widget.js": "application/javascript; charset=utf-8",
     "widget.css": "text/css; charset=utf-8",
+}
+
+ALLOWED_PROTOCOL_ASSETS: dict[str, str] = {
+    "protocols.js": "application/javascript; charset=utf-8",
+    "protocols.css": "text/css; charset=utf-8",
 }
 
 ALLOWED_ASSETS: dict[str, str] = {
@@ -276,6 +282,22 @@ async def cardioasist_assist_asset(filename: str) -> FileResponse:
         raise AppError(code="NOT_FOUND", message="Recurso no encontrado.", status_code=404)
     target = (ASSIST_STATIC_DIR / filename).resolve()
     if ASSIST_STATIC_DIR.resolve() not in target.parents or not target.is_file():
+        raise AppError(code="NOT_FOUND", message="Recurso no encontrado.", status_code=404)
+    headers = dict(PWA_SECURITY_HEADERS)
+    headers["Cache-Control"] = "no-cache, must-revalidate, max-age=0"
+    return FileResponse(path=str(target), media_type=media_type, headers=headers)
+
+
+@router.api_route(
+    "/cardioasist/protocols/{filename}", methods=["GET", "HEAD"], include_in_schema=False
+)
+async def cardioasist_protocols_asset(filename: str) -> FileResponse:
+    """Sirve el bundle diferido de fichas clínicas estructuradas (CSP 'self')."""
+    media_type = ALLOWED_PROTOCOL_ASSETS.get(filename)
+    if media_type is None:
+        raise AppError(code="NOT_FOUND", message="Recurso no encontrado.", status_code=404)
+    target = (PROTOCOLS_STATIC_DIR / filename).resolve()
+    if PROTOCOLS_STATIC_DIR.resolve() not in target.parents or not target.is_file():
         raise AppError(code="NOT_FOUND", message="Recurso no encontrado.", status_code=404)
     headers = dict(PWA_SECURITY_HEADERS)
     headers["Cache-Control"] = "no-cache, must-revalidate, max-age=0"
