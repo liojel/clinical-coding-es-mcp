@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="referrer" content="no-referrer">
   <title>Ops · Salud API &amp; MCP</title>
-  <link rel="stylesheet" href="/ops/styles.css?v=4">
+  <link rel="stylesheet" href="/ops/styles.css?v=5">
 </head>
 <body>
   <main id="login-view" class="login-shell">
@@ -114,7 +114,7 @@
           <article class="kpi-card kpi-warn">
             <span class="kpi-label">Errores 4xx</span>
             <strong id="kpi-4xx" class="kpi-value">—</strong>
-            <span class="kpi-sub">Auth / cuota / validación</span>
+            <span id="kpi-4xx-sub" class="kpi-sub">Auth / cuota / validación</span>
           </article>
           <article class="kpi-card kpi-danger">
             <span class="kpi-label">Errores 5xx</span>
@@ -169,6 +169,7 @@
                 <th>Cache hits</th>
                 <th>Latencia media</th>
                 <th>402</th>
+                <th>405</th>
                 <th>4xx</th>
                 <th>5xx</th>
               </tr>
@@ -408,6 +409,6 @@
     </div>
   </div>
 
-  <script src="/ops/app.js?v=4"></script>
+  <script src="/ops/app.js?v=5"></script>
 </body>
 </html>

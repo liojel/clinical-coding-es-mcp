@@ -206,6 +206,7 @@ CREATE TABLE IF NOT EXISTS public.api_usage_daily (
     cache_hits       integer NOT NULL DEFAULT 0 CHECK (cache_hits >= 0),
     total_latency_ms bigint NOT NULL DEFAULT 0 CHECK (total_latency_ms >= 0),
     error_count      integer NOT NULL DEFAULT 0 CHECK (error_count >= 0),
+    status_405_count integer NOT NULL DEFAULT 0 CHECK (status_405_count >= 0),
     updated_at       timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT uq_api_usage_daily UNIQUE NULLS NOT DISTINCT (
         usage_date, actor_type, api_key_id, endpoint, status_class

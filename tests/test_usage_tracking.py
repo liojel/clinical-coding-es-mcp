@@ -31,12 +31,14 @@ class FakeUsageRepo:
     async def get_summary(self, days: int = 7) -> dict[str, Any]:
         reqs = len(self.events)
         hits = sum(1 for e in self.events if e.get("cache_hit"))
+        c402 = sum(1 for e in self.events if int(e.get("status_code", 200)) == 402)
+        c405 = sum(1 for e in self.events if int(e.get("status_code", 200)) == 405)
         errs = sum(
             1
             for e in self.events
-            if int(e.get("status_code", 200)) >= 400 and int(e.get("status_code", 200)) != 402
+            if int(e.get("status_code", 200)) >= 400
+            and int(e.get("status_code", 200)) not in (402, 405)
         )
-        c402 = sum(1 for e in self.events if int(e.get("status_code", 200)) == 402)
         return {
             "window_days": days,
             "totals": {
@@ -45,6 +47,7 @@ class FakeUsageRepo:
                 "cache_hit_rate": round(hits / reqs, 4) if reqs else 0.0,
                 "errors": errs,
                 "payment_challenges_402": c402,
+                "method_not_allowed_405": c405,
                 "errors_4xx": errs,
                 "errors_5xx": 0,
                 "avg_latency_ms": 12.5 if reqs else 0.0,
@@ -197,10 +200,11 @@ async def test_usage_repo_402_not_counted_as_error_and_summary_sql() -> None:
 
         def one(self):
             return {
-                "requests": 100,
+                "requests": 115,
                 "cache_hits": 10,
                 "errors": 3,
                 "payment_challenges_402": 90,
+                "method_not_allowed_405": 15,
                 "errors_4xx": 2,
                 "errors_5xx": 1,
                 "total_latency_ms": 500,
@@ -232,20 +236,132 @@ async def test_usage_repo_402_not_counted_as_error_and_summary_sql() -> None:
         latency_ms=1,
     )
     assert captured[-1][1]["status_class"] == "4xx"
+    assert captured[-1][1]["status_405_count"] == 0
     assert captured[-1][1]["error_count"] == 0
 
     await repo.record_daily_usage(
         actor_type="public",
         api_key_id=None,
-        endpoint="/v1/validate",
-        status_code=401,
-        latency_ms=1,
+        endpoint="/mcp",
+        status_code=405,
+        latency_ms=2,
     )
-    assert captured[-1][1]["error_count"] == 1
+    assert captured[-1][1]["status_class"] == "4xx"
+    assert captured[-1][1]["status_405_count"] == 1
+    assert captured[-1][1]["error_count"] == 0
+
+    for code in (400, 401, 422):
+        await repo.record_daily_usage(
+            actor_type="public",
+            api_key_id=None,
+            endpoint="/v1/validate",
+            status_code=code,
+            latency_ms=1,
+        )
+        assert captured[-1][1]["status_class"] == "4xx"
+        assert captured[-1][1]["status_405_count"] == 0
+        assert captured[-1][1]["error_count"] == 1
 
     summary = await repo.get_summary(days=7)
     assert summary["totals"]["payment_challenges_402"] == 90
+    assert summary["totals"]["method_not_allowed_405"] == 15
     assert summary["totals"]["errors_4xx"] == 2
     assert summary["totals"]["errors_5xx"] == 1
     assert summary["totals"]["errors"] == 3
     assert any("payment_challenges_402" in sql for sql, _ in captured)
+    assert any("status_405_count" in sql for sql, _ in captured)
+    assert any("method_not_allowed_405" in sql for sql, _ in captured)
+
+
+def test_usage_405_separated_from_actionable_4xx_end_to_end() -> None:
+    class AggregatingUsageRepo:
+        def __init__(self) -> None:
+            self.rows: dict[tuple[str, str, str], dict[str, int]] = {}
+
+        async def record_daily_usage(
+            self,
+            *,
+            actor_type: str,
+            api_key_id: int | None,
+            endpoint: str,
+            status_code: int,
+            latency_ms: int,
+            cache_hit: bool = False,
+        ) -> None:
+            s_class = "5xx" if status_code >= 500 else "4xx" if status_code >= 400 else "2xx"
+            key = (actor_type, endpoint, s_class)
+            row = self.rows.setdefault(
+                key, {"request_count": 0, "status_405_count": 0, "error_count": 0}
+            )
+            row["request_count"] += 1
+            if status_code == 405:
+                row["status_405_count"] += 1
+            elif status_code >= 400 and status_code != 402:
+                row["error_count"] += 1
+
+        async def get_summary(self, days: int = 7) -> dict[str, Any]:
+            reqs = sum(r["request_count"] for r in self.rows.values())
+            c405 = sum(r["status_405_count"] for r in self.rows.values())
+            err_4xx = sum(
+                max(r["request_count"] - r["status_405_count"], 0)
+                for (actor, _ep, sc), r in self.rows.items()
+                if sc == "4xx" and actor != "x402"
+            )
+            return {
+                "window_days": days,
+                "totals": {
+                    "requests": reqs,
+                    "cache_hits": 0,
+                    "cache_hit_rate": 0.0,
+                    "errors": err_4xx,
+                    "payment_challenges_402": 0,
+                    "method_not_allowed_405": c405,
+                    "errors_4xx": err_4xx,
+                    "errors_5xx": 0,
+                    "avg_latency_ms": 1.0,
+                },
+                "by_endpoint": [],
+                "by_channel": [],
+                "by_client": [],
+                "by_day": [],
+            }
+
+    settings = Settings(api_key="master_admin_secret_405")
+    usage_repo = AggregatingUsageRepo()
+    coding_service = CodingService(
+        cie10_repo=FakeCie10Repo(),
+        loinc_repo=FakeLoincRepo(),
+        who_client=build_mock_who_client(fail=False),
+        settings=settings,
+    )
+    app = create_app(settings=settings, coding_service=coding_service, usage_repo=usage_repo)
+
+    with TestClient(app, base_url="https://salud.komodohosting.cloud") as c:
+        assert c.get("/mcp/").status_code == 405
+        assert c.get("/v1/billing/verify-usdt").status_code == 405
+        assert c.get("/v1/cie10/search", params={"query": "diabetes"}).status_code == 401
+        assert c.post("/v1/billing/verify-usdt", json={"plan": "pro"}).status_code == 422
+        assert (
+            c.post(
+                "/mcp/",
+                content=b"{malformed",
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                    "X-API-Key": "master_admin_secret_405",
+                },
+            ).status_code
+            == 400
+        )
+
+        summary = c.get(
+            "/v1/admin/usage/summary",
+            params={"days": 7},
+            headers={"X-API-Key": "master_admin_secret_405"},
+        )
+        assert summary.status_code == 200
+        totals = summary.json()["totals"]
+        assert totals["requests"] == 5
+        assert totals["method_not_allowed_405"] == 2
+        assert totals["errors_4xx"] == 3
+        assert totals["errors"] == 3

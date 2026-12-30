@@ -72,8 +72,10 @@ class UsageRepository:
     ) -> None:
         """UPSERT best-effort no bloqueante en public.api_usage_daily."""
         safe_actor = actor_type if actor_type in _VALID_ACTORS else "public"
-        status_class = _status_to_class(int(status_code))
-        is_error = 1 if (int(status_code) >= 400 and int(status_code) != 402) else 0
+        code_int = int(status_code)
+        status_class = _status_to_class(code_int)
+        is_405 = 1 if code_int == 405 else 0
+        is_error = 1 if (code_int >= 400 and code_int not in (402, 405)) else 0
         hit_inc = 1 if cache_hit else 0
         safe_latency = max(0, int(latency_ms))
         safe_endpoint = normalize_usage_endpoint(endpoint)
@@ -82,7 +84,8 @@ class UsageRepository:
             """
             INSERT INTO public.api_usage_daily (
                 usage_date, actor_type, api_key_id, endpoint, status_class,
-                request_count, cache_hits, total_latency_ms, error_count, updated_at
+                request_count, cache_hits, total_latency_ms, error_count,
+                status_405_count, updated_at
             )
             VALUES (
                 CURRENT_DATE,
@@ -94,6 +97,7 @@ class UsageRepository:
                 CAST(:cache_hits AS integer),
                 CAST(:latency_ms AS bigint),
                 CAST(:error_count AS integer),
+                CAST(:status_405_count AS integer),
                 now()
             )
             ON CONFLICT ON CONSTRAINT uq_api_usage_daily DO UPDATE SET
@@ -103,6 +107,9 @@ class UsageRepository:
                     public.api_usage_daily.total_latency_ms + EXCLUDED.total_latency_ms
                 ),
                 error_count      = public.api_usage_daily.error_count + EXCLUDED.error_count,
+                status_405_count = (
+                    public.api_usage_daily.status_405_count + EXCLUDED.status_405_count
+                ),
                 updated_at       = now()
             """
         )
@@ -118,6 +125,7 @@ class UsageRepository:
                         "cache_hits": hit_inc,
                         "latency_ms": safe_latency,
                         "error_count": is_error,
+                        "status_405_count": is_405,
                     },
                 )
                 await session.commit()
@@ -139,8 +147,9 @@ class UsageRepository:
                    COALESCE(
                        SUM(
                            CASE
-                               WHEN (status_class = '4xx' AND actor_type <> 'x402')
-                                    OR status_class = '5xx'
+                               WHEN status_class = '4xx' AND actor_type <> 'x402'
+                                   THEN GREATEST(request_count - status_405_count, 0)
+                               WHEN status_class = '5xx'
                                    THEN request_count
                                ELSE 0
                            END
@@ -150,16 +159,17 @@ class UsageRepository:
                        SUM(
                            CASE
                                WHEN actor_type = 'x402' AND status_class = '4xx'
-                                   THEN request_count
+                                   THEN GREATEST(request_count - status_405_count, 0)
                                ELSE 0
                            END
                        ), 0
                    ) AS payment_challenges_402,
+                   COALESCE(SUM(status_405_count), 0) AS method_not_allowed_405,
                    COALESCE(
                        SUM(
                            CASE
                                WHEN status_class = '4xx' AND actor_type <> 'x402'
-                                   THEN request_count
+                                   THEN GREATEST(request_count - status_405_count, 0)
                                ELSE 0
                            END
                        ), 0
@@ -179,8 +189,9 @@ class UsageRepository:
                    SUM(cache_hits) AS cache_hits,
                    SUM(
                        CASE
-                           WHEN (status_class = '4xx' AND actor_type <> 'x402')
-                                OR status_class = '5xx'
+                           WHEN status_class = '4xx' AND actor_type <> 'x402'
+                               THEN GREATEST(request_count - status_405_count, 0)
+                           WHEN status_class = '5xx'
                                THEN request_count
                            ELSE 0
                        END
@@ -188,14 +199,15 @@ class UsageRepository:
                    SUM(
                        CASE
                            WHEN actor_type = 'x402' AND status_class = '4xx'
-                               THEN request_count
+                               THEN GREATEST(request_count - status_405_count, 0)
                            ELSE 0
                        END
                    ) AS payment_challenges_402,
+                   SUM(status_405_count) AS method_not_allowed_405,
                    SUM(
                        CASE
                            WHEN status_class = '4xx' AND actor_type <> 'x402'
-                               THEN request_count
+                               THEN GREATEST(request_count - status_405_count, 0)
                            ELSE 0
                        END
                    ) AS errors_4xx,
@@ -223,8 +235,9 @@ class UsageRepository:
                 SUM(u.cache_hits) AS cache_hits,
                 SUM(
                     CASE
-                        WHEN (u.status_class = '4xx' AND u.actor_type <> 'x402')
-                             OR u.status_class = '5xx'
+                        WHEN u.status_class = '4xx' AND u.actor_type <> 'x402'
+                            THEN GREATEST(u.request_count - u.status_405_count, 0)
+                        WHEN u.status_class = '5xx'
                             THEN u.request_count
                         ELSE 0
                     END
@@ -232,14 +245,15 @@ class UsageRepository:
                 SUM(
                     CASE
                         WHEN u.actor_type = 'x402' AND u.status_class = '4xx'
-                            THEN u.request_count
+                            THEN GREATEST(u.request_count - u.status_405_count, 0)
                         ELSE 0
                     END
                 ) AS payment_challenges_402,
+                SUM(u.status_405_count) AS method_not_allowed_405,
                 SUM(
                     CASE
                         WHEN u.status_class = '4xx' AND u.actor_type <> 'x402'
-                            THEN u.request_count
+                            THEN GREATEST(u.request_count - u.status_405_count, 0)
                         ELSE 0
                     END
                 ) AS errors_4xx,
@@ -268,8 +282,9 @@ class UsageRepository:
                    SUM(u.cache_hits) AS cache_hits,
                    SUM(
                        CASE
-                           WHEN (u.status_class = '4xx' AND u.actor_type <> 'x402')
-                                OR u.status_class = '5xx'
+                           WHEN u.status_class = '4xx' AND u.actor_type <> 'x402'
+                               THEN GREATEST(u.request_count - u.status_405_count, 0)
+                           WHEN u.status_class = '5xx'
                                THEN u.request_count
                            ELSE 0
                        END
@@ -277,14 +292,15 @@ class UsageRepository:
                    SUM(
                        CASE
                            WHEN u.actor_type = 'x402' AND u.status_class = '4xx'
-                               THEN u.request_count
+                               THEN GREATEST(u.request_count - u.status_405_count, 0)
                            ELSE 0
                        END
                    ) AS payment_challenges_402,
+                   SUM(u.status_405_count) AS method_not_allowed_405,
                    SUM(
                        CASE
                            WHEN u.status_class = '4xx' AND u.actor_type <> 'x402'
-                               THEN u.request_count
+                               THEN GREATEST(u.request_count - u.status_405_count, 0)
                            ELSE 0
                        END
                    ) AS errors_4xx,
@@ -307,8 +323,9 @@ class UsageRepository:
                    SUM(cache_hits) AS cache_hits,
                    SUM(
                        CASE
-                           WHEN (status_class = '4xx' AND actor_type <> 'x402')
-                                OR status_class = '5xx'
+                           WHEN status_class = '4xx' AND actor_type <> 'x402'
+                               THEN GREATEST(request_count - status_405_count, 0)
+                           WHEN status_class = '5xx'
                                THEN request_count
                            ELSE 0
                        END
@@ -316,14 +333,15 @@ class UsageRepository:
                    SUM(
                        CASE
                            WHEN actor_type = 'x402' AND status_class = '4xx'
-                               THEN request_count
+                               THEN GREATEST(request_count - status_405_count, 0)
                            ELSE 0
                        END
                    ) AS payment_challenges_402,
+                   SUM(status_405_count) AS method_not_allowed_405,
                    SUM(
                        CASE
                            WHEN status_class = '4xx' AND actor_type <> 'x402'
-                               THEN request_count
+                               THEN GREATEST(request_count - status_405_count, 0)
                            ELSE 0
                        END
                    ) AS errors_4xx,
@@ -350,6 +368,7 @@ class UsageRepository:
         total_hits = int(tot["cache_hits"] or 0)
         total_errs = int(tot["errors"] or 0)
         total_402 = int(tot["payment_challenges_402"] or 0)
+        total_405 = int(tot["method_not_allowed_405"] or 0)
         total_4xx = int(tot["errors_4xx"] or 0)
         total_5xx = int(tot["errors_5xx"] or 0)
         total_lat = int(tot["total_latency_ms"] or 0)
@@ -362,6 +381,7 @@ class UsageRepository:
                 "cache_hit_rate": round(total_hits / total_reqs, 4) if total_reqs else 0.0,
                 "errors": total_errs,
                 "payment_challenges_402": total_402,
+                "method_not_allowed_405": total_405,
                 "errors_4xx": total_4xx,
                 "errors_5xx": total_5xx,
                 "avg_latency_ms": round(total_lat / total_reqs, 2) if total_reqs else 0.0,
@@ -373,6 +393,7 @@ class UsageRepository:
                     "cache_hits": int(r["cache_hits"]),
                     "errors": int(r["errors"]),
                     "payment_challenges_402": int(r["payment_challenges_402"]),
+                    "method_not_allowed_405": int(r["method_not_allowed_405"]),
                     "errors_4xx": int(r["errors_4xx"]),
                     "errors_5xx": int(r["errors_5xx"]),
                     "avg_latency_ms": (
@@ -395,6 +416,7 @@ class UsageRepository:
                     ),
                     "errors": int(r["errors"]),
                     "payment_challenges_402": int(r["payment_challenges_402"]),
+                    "method_not_allowed_405": int(r["method_not_allowed_405"]),
                     "errors_4xx": int(r["errors_4xx"]),
                     "errors_5xx": int(r["errors_5xx"]),
                     "avg_latency_ms": (
@@ -429,6 +451,7 @@ class UsageRepository:
                     "cache_hits": int(r["cache_hits"]),
                     "errors": int(r["errors"]),
                     "payment_challenges_402": int(r["payment_challenges_402"]),
+                    "method_not_allowed_405": int(r["method_not_allowed_405"]),
                     "errors_4xx": int(r["errors_4xx"]),
                     "errors_5xx": int(r["errors_5xx"]),
                     "avg_latency_ms": (
@@ -446,6 +469,7 @@ class UsageRepository:
                     "cache_hits": int(r["cache_hits"]),
                     "errors": int(r["errors"]),
                     "payment_challenges_402": int(r["payment_challenges_402"]),
+                    "method_not_allowed_405": int(r["method_not_allowed_405"]),
                     "errors_4xx": int(r["errors_4xx"]),
                     "errors_5xx": int(r["errors_5xx"]),
                 }
